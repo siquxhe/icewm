@@ -247,7 +247,8 @@ apk add nodejs npm
 ### 9.4 核心 Node 侧实测（x86_64 musl）
 
 - 运行时：Alpine 仓库 `nodejs` v22.23.5、`npm` 10.9.1，满足核心 engines `>=22.19`。
-- 依赖安装：`npm install --omit=dev` 装上 240 个纯 JS 包；`pi-tui` 自带的 linux-x64/arm64 预编译 `.node` 为 glibc 链接，musl 下 `dlopen` 失败，被懒加载 `try/catch` 容错吞掉，不影响进程启动。
+- 依赖安装：`npm install --omit=dev` 装上 240 个纯 JS 包。`pi-tui`（旧终端 TUI 前端组件）自带的 linux-x64/arm64 预编译 `.node` 为 glibc 链接，在 musl 下 `require`/`dlopen` 失败；其加载逻辑逐候选路径 `try/catch`，全失败后 `getNativeClipboard()` 返回 `undefined`，上层做空值容错，进程不崩溃。
+- 影响边界：该原生模块仅为旧终端前端提供 X11 剪贴板读写（文本 `getText`、图片 `getImage`、文件路径 `getFilePaths`、写入 `setText`）。加载失败只导致旧 TUI 终端内无法走原生路径读写剪贴板；本项目 WM 面板由 Y 控件经 X11 selection 自行处理复制粘贴，不依赖该模块，不受此影响。
 - stdio 握手：`app.info`、`providers.list`、`sessions.list` 三个只读方法均正常返回（空列表为未配置 Key 的预期结果）。
 
 ### 9.5 未覆盖项
