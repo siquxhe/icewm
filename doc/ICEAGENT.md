@@ -204,8 +204,14 @@
 
 ### 9.1 实测环境
 
-- 根文件系统：Alpine 3.25.0 minirootfs（i386，chroot 方式）；工具链 gcc/g++ 15.2.0、cmake 4.3.4、musl libc。
-- 结论：WM 侧 IceAgent 全部新增文件在 musl 上编译并链接通过，产物 `icewm --version` 正常输出。
+两轮 chroot 实测：
+
+| 轮次 | 根文件系统 | 架构 | 工具链 | 结果 |
+| --- | --- | --- | --- | --- |
+| 第一轮 | Alpine 3.25.0 minirootfs | i386（32 位） | gcc 15.2.0 / cmake 4.3.4 / musl | WM 编译链接通过，`--version` 正常 |
+| 第二轮 | Alpine 3.21.3 minirootfs | x86_64（64 位） | gcc 14.2.0 / cmake 3.31.1 / musl | WM 编译链接通过，`--version` 正常；核心 stdio 握手通过 |
+
+WM 侧 IceAgent 全部新增文件（panel / json / core / view）与 vendored `cJSON.c` 在两轮 musl 环境均编译通过。
 
 ### 9.2 实测可装依赖（apk）
 
@@ -236,11 +242,18 @@ apk add nodejs npm
 | 缺 `libintl.h` | 编译期找不到 gettext 头 | 安装 `gettext-dev` |
 | NLS 链接缺 `libintl_*` 符号 | Alpine 无 `intl.pc`，`find_package(Intl)` 的 `Intl::Intl` 目标未生效，链接失败 | 临时 `-DENABLE_NLS=off` 绕过；若需保留多语言，打包链接阶段手动追加 `-lintl` |
 | 受限容器无 `/proc` | make 并行 job pipe 报 `Function not implemented` | 用 `make -j1` 单线程编译 |
+| 受限容器代理自签证书 | `npm install` 报 `SELF_SIGNED_CERT_IN_CHAIN`，npm 崩溃 | 测试环境临时 `npm config set strict-ssl false`；正式打包需在系统 CA 中导入代理证书，不要关闭校验 |
 
-### 9.4 未覆盖项
+### 9.4 核心 Node 侧实测（x86_64 musl）
 
-- 本次实测为 i386（32 位）根文件系统；x86_64 / aarch64 的 64 位构建未在本机实跑，架构相关问题需在对应架构复核。
-- 核心 Node 侧：`pi-tui` 原生预编译二进制为 glibc 链接，musl 上懒加载失败被容错吞掉，仅剪贴板辅助降级；真实模型对话链路需在装好提供商 Key 的目标机验收。
+- 运行时：Alpine 仓库 `nodejs` v22.23.5、`npm` 10.9.1，满足核心 engines `>=22.19`。
+- 依赖安装：`npm install --omit=dev` 装上 240 个纯 JS 包；`pi-tui` 自带的 linux-x64/arm64 预编译 `.node` 为 glibc 链接，musl 下 `dlopen` 失败，被懒加载 `try/catch` 容错吞掉，不影响进程启动。
+- stdio 握手：`app.info`、`providers.list`、`sessions.list` 三个只读方法均正常返回（空列表为未配置 Key 的预期结果）。
+
+### 9.5 未覆盖项
+
+- aarch64 构建未在本机实跑，架构相关问题需在对应机器复核。
+- 真实模型对话链路（提供商 Key、MCP 工具调用、审批流）需在配好凭证的目标机验收；本轮仅验证核心启动与只读方法通路。
 
 ## 10. 参考链接
 
