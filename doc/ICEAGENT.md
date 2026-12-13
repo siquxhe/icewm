@@ -1,0 +1,198 @@
+# IceAgent —— IceWM 原生内置 AI Agent 集成规划
+
+- Fork 上游：https://github.com/ice-wm/icewm
+- 集成分支：`icewm-with-iceagent`
+- 核心原型参考：https://github.com/jiefing/OLD-agent
+- 路线决策：**原生内置（In-process C++ applet + 原生 X11 窗口）**
+- 状态：规划阶段（P0 未开始）
+
+## 1. 目标与边界
+
+### 1.1 目标
+
+在 IceWM 窗口管理器内内置一个 AI Agent 面板：任务栏状态入口 + 原生聊天面板（输入、历史、工具状态、审批弹窗），后端 Agent 核心作为本地子进程运行，经本地 IPC 对接。
+
+### 1.2 路线决策
+
+| 决策项 | 选择 | 说明 |
+| --- | --- | --- |
+| 界面形态 | IceWM 原生 C++ 控件 | 复用 IceWM 自带 Y* 工具包，不引入 Qt/GTK/EGUI |
+| 窗口类型 | 原生 X11 窗口（`YWindow` / `YPopupWindow`） | 无 GPU 后端，不做 XEMBED 嵌入 GL 表面 |
+| Agent 核心 | Node.js / TypeScript 子进程 | 复用 OLD-agent 的 Pi Coding Agent SDK + MCP SDK 与既有协议 |
+| 前端技术栈 | 不进入 WM 构建 | 现有 Rust/egui 前端在本路线中弃用；WM 构建不混 Rust 工具链 |
+
+### 1.3 非目标
+
+- 不做 Wayland 合成（IceWM 为 X11 窗口管理器）。
+- 不把 Rust/egui 窗口嵌入任务栏或托盘。
+- 不在 WM 进程内直接调用模型 API；模型请求一律由核心子进程发出。
+- 不向上游 IceWM 提交本专属 applet（上游合并预期见 §8）。
+
+## 2. 总体架构
+
+```
+┌────────────────────────── icewm 进程（C++ / X11） ──────────────────────────┐
+│                                                                              │
+│  TaskBar                                                                     │
+│   ├─ IceAgentPanel（IApplet 子类）                                           │
+│   │    状态图标 / 未读提示 / 点击呼出面板 / 右键菜单                          │
+│   └─ IceAgentView（原生聊天面板窗口）                                        │
+│        ├─ YInputLine  输入框                                                  │
+│        ├─ YListBox / YLabel 滚动历史（user / assistant / toolResult）         │
+│        ├─ YMenu       会话切换、模型切换、上下文压缩                          │
+│        └─ YMsgBox     工具调用审批弹窗                                        │
+│                                                                              │
+│  IceAgentCore（IPC 客户端）                                                   │
+│   ├─ YPipeReader：spawnvp 拉起核心进程                                       │
+│   ├─ 行 JSON 帧：请求/响应按 id 关联，事件按 sessionId/runId 路由             │
+│   └─ IceAgentJson：协议子集 JSON 解析                                       │
+└───────────────────────────────────────┬────────────────────────────────────┘
+                                          │ stdio（行分隔 JSON）
+┌───────────────────────────────────────▼────────────────────────────────────┐
+│  核心子进程：node dist/stdio.js                                              │
+│  ├─ Pi Coding Agent SDK / Pi AI                                             │
+│  ├─ 提供商与模型、会话历史、上下文压缩、本地 Skills、MCP 服务接入             │
+│  └─ 工具执行与审批记录（文件读写 / 命令执行 / MCP 工具）                      │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 2.1 数据流
+
+1. 面板发送请求（如 `session.send`），核心返回 `runId`。
+2. 核心通过事件流回灌：`text.delta` 流式片段 → `message.completed` 最终消息；`tool.started/completed`；`approval.requested/resolved`；`usage`；终态 `run.state`。
+3. C++ 侧按事件终态替换流式草稿，不重复追加；运行结束后以快照为准。
+
+## 3. 源码落点（对照上游）
+
+### 3.1 新增文件（建议）
+
+| 文件 | 职责 |
+| --- | --- |
+| `src/iceagent_panel.{h,cc}` | 任务栏 applet：状态显示、按钮、右键菜单、呼出/隐藏面板；继承 `IApplet`（参照 `src/aclock.cc`、`src/amailbox.cc`） |
+| `src/iceagent_view.{h,cc}` | 原生聊天面板：输入行、历史列表、会话/模型菜单、滚动与选区；参照 `src/atasks.cc`、`src/ylistbox.cc`、`src/yinputline.cc` |
+| `src/iceagent_core.{h,cc}` | IPC 客户端：进程拉起与回收、请求/响应配对、事件分发、断线与错误处理；封装 `YPipeReader` / `YSocket` |
+| `src/iceagent_json.{h,cc}`（或 vendored 单头解析器） | 协议子集 JSON 解析；上游当前无 JSON 解析器（见 §8） |
+
+### 3.2 修改文件（建议）
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/CMakeLists.txt` | 在 `ICEWM_SRCS` 清单加入新 `.cc` 文件；不新增 Rust/动态库依赖 |
+| `src/wmtaskbar.cc` | `initApplets()` 按配置开关构造 `IceAgentPanel`；析构函数清理；`updateLayout()` 的 `LayoutInfo` 列表加入面板位置/边距/是否展开 |
+| `src/default.h` | 新增偏好键默认值（参照 `taskBarShowClock` 的声明位置） |
+| 偏好头文件（`yprefs.h` 等对应位置） | 用 `XIV/XSV/XFV` 宏声明新配置键 |
+| `src/wpixmaps.h` / `lib/icons/` | 状态图标（空闲/运行中/等待审批/错误）与像素资源 |
+
+### 3.3 复用的上游机制
+
+- Applet 基类：`src/applet.h` 的 `IApplet : public YWindow`。
+- IPC：`src/ysocket.h`（`YSocket`，回调 `socketConnected/socketError/socketDataRead`）；`src/ypipereader.h`（`YPipeReader`，回调 `pipeDataRead/pipeError`，`spawnvp` 拉起外部程序）。
+- 控件：`YInputLine`、`YListBox`、`YLabel`、`YButton`、`YMenu`、`YPopupWindow`、`YMsgBox`、`YTooltip`。
+- 命令拉起：`YSMListener::runCommandOnce / runCommand`（邮箱 applet 同款路径）。
+- 定时器：`YTimer`（轮询/状态刷新，参照 `YClock::handleTimer`）。
+
+## 4. 协议复用（来自 OLD-agent 核心）
+
+帧格式：每行一个 JSON 对象；请求/响应以 `id` 关联；事件无请求 `id`，携带 `sessionId` 与 `runId`。
+
+### 4.1 请求方法（实现顺序标注）
+
+| 阶段 | 方法 | 说明 |
+| --- | --- | --- |
+| P1 | `app.info` | 版本、数据目录、活动会话/运行标识 |
+| P1 | `providers.list` | 提供商配置与 hasApiKey（不含密钥） |
+| P1 | `sessions.create` / `sessions.list` / `sessions.open` | 会话创建与切换 |
+| P1 | `session.send` | 发送消息，返回 `runId` |
+| P1 | `session.snapshot` | 完整历史快照（消息、压缩记录、用量、运行状态） |
+| P2 | `session.model` | 切换活动会话模型 |
+| P2 | `session.compact` | 上下文压缩（可选指令，可能产生模型费用） |
+| P2 | `run.stop` | 停止当前运行 |
+| P2 | `approval.respond` | 审批回复（`id`、`allowed`） |
+| P3 | `providers.save` / `providers.remove` / `providers.test` | 提供商配置与连通性测试 |
+| P3 | `skills.list` / `skills.import` / `skills.enable` / `skills.read` / `skills.remove` | 本地技能管理 |
+| P3 | `mcp.list` / `mcp.save` / `mcp.import` / `mcp.enable` / `mcp.remove` / `mcp.test` | MCP 服务管理 |
+
+### 4.2 事件类型
+
+| 事件 | 用途 |
+| --- | --- |
+| `run.state` | `starting/running/compacting/stopping/completed/stopped/failed` |
+| `text.delta` | 流式文本片段 |
+| `message.completed` | 最终消息（替换对应流式草稿） |
+| `tool.started` / `tool.completed` | 工具调用起止与结果 |
+| `approval.requested` / `approval.resolved` | 审批请求与结果 |
+| `usage` | 输入/输出/缓存读写/压缩用量（来源为上游 SDK 归一化统计） |
+| `context.compacted` | 压缩结果/错误/中止 |
+| `error` | 错误码与消息 |
+
+### 4.3 错误码
+
+`INVALID_INPUT`、`BUSY`、`PROVIDER_MISSING`、`NOT_FOUND`、`MODEL_ERROR`、`RUN_FAILED`、`SESSION_DATA_MISSING`、`DATA_LOCKED`、`CORE_ALREADY_OPEN`、`DATA_NOT_WRITABLE`、`METHOD_NOT_FOUND`。任务运行期间修改配置/切换会话返回 `BUSY`；停止与审批回复可随时处理。
+
+## 5. 配置项规划（拟定）
+
+| 偏好键 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `taskBarShowIceAgent` | bool | 0 | 任务栏是否显示 Agent 面板入口 |
+| `iceagentCoreCommand` | string | （空） | 核心子进程启动命令与参数；为空时使用内置默认路径 |
+| `iceagentAutoStart` | bool | 1 | 会话启动时自动拉起核心 |
+| `iceagentPanelPosition` | enum | 任务栏右侧 | 面板/按钮在任务栏中的位置（左/右） |
+| `iceagentMaxHistory` | int | 200 | 历史列表保留的最大消息数 |
+
+凭据、加密密钥、会话历史与缓存一律由核心子进程的 `data/` 目录保存；WM 侧不单独持久化 API Key。
+
+## 6. 分阶段路线
+
+### P0 —— 地基
+
+- 在 Linux 上从 fork 源码编译 IceWM 并可启动。
+- 新增一个 hello-world applet：进入任务栏，受 `taskBarShowIceAgent` 开关控制，可在 `updateLayout()` 中正确定位。
+- 验收：开关切换可显示/隐藏；析构无泄漏；`winoptions` 可按 `WM_CLASS` 匹配。
+
+### P1 —— IPC 通路与最小聊天
+
+- 引入最小 JSON 解析器，定义协议帧分包与错误处理。
+- `YPipeReader` 拉起 Node 核心，跑通 `app.info`、`providers.list`、`sessions.create`、`session.send`、`session.snapshot`。
+- 原生列表渲染历史；`text.delta` 拼接为草稿，`message.completed` 替换。
+- 验收：可发送一条消息并看到完整回复；核心重启后面板可恢复快照；协议错误有明确提示。
+
+### P2 —— 交互闭环
+
+- 工具起止事件展示；审批弹窗与 `approval.respond` 回复。
+- 会话列表切换、模型切换、上下文压缩、停止运行。
+- 验收：工具调用必须经审批弹窗确认；停止后清理本地任务；用量信息按事件更新。
+
+### P3 —— 配置与外观
+
+- 提供商/模型/代理配置面板；连通性测试；Skills 与 MCP 管理界面。
+- 状态图标接入主题资源；面板配色跟随 IceWM 当前主题色，不硬编码复古灰。
+- 验收：配置持久化到核心 `data/`；切换主题后面板配色跟随。
+
+### P4 —— 打包与维护
+
+- Node 运行时依赖说明（系统 Node >= 22.19 或随包携带）。
+- WM 退出时核心子进程树的清理路径。
+- 上游同步策略：新代码尽量收敛在独立文件，最小化对 `wmtaskbar.cc` 等上游文件的侵入，便于定期合并 `upstream/master`。
+
+## 7. 待决事项
+
+1. 核心源码接入方式：vendoring 进本仓库 / git submodule / 同级外部目录，P1 前确定。
+2. 面板形态：任务栏窄条常驻，还是按钮呼出的较大原生面板窗口。
+3. 审批弹窗与输入控件的复用清单细化（`YMsgBox` / `YPopupWindow` / `YInputLine`）。
+4. 核心进程的工作目录与 `data/` 路径约定。
+
+## 8. 风险与约束
+
+- **无现成 JSON 解析器**：上游 `src/` 内未包含 JSON 解析实现，需引入最小单头解析器或手写协议子集解析，避免拉入重型依赖。
+- **长期 fork 维护**：本 applet 为应用专属，上游不会接收；分支需定期跟踪 `upstream/master` 补丁并处理冲突。
+- **运行时依赖**：目标机器需具备 Node.js >= 22.19；打包方案在 P4 确定。
+- **审批安全**：工具调用不得在面板侧静默执行；命令执行权限以核心 `approvals` 流程为准。
+- **进程生命周期**：IceWM 退出时必须回收核心子进程（参照现有托盘/会话清理路径），避免孤儿进程。
+- **构建隔离**：WM 构建保持纯 C++/X11，不引入 Rust 工具链、不链接 GPU 后端。
+- **X11 限定**：面板与 applet 均为 X11 原生窗口；不承诺 Wayland 会话下行为。
+
+## 9. 参考链接
+
+- IceWM 上游：https://github.com/ice-wm/icewm
+- 核心原型 OLD-agent：https://github.com/jiefing/OLD-agent
+- 集成分支：https://github.com/siquxhe/icewm/tree/icewm-with-iceagent
