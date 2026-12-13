@@ -2,9 +2,9 @@
 
 - Fork 上游：https://github.com/ice-wm/icewm
 - 集成分支：`icewm-with-iceagent`
-- 核心原型参考：https://github.com/jiefing/OLD-agent
+- 核心仓库（自有 fork）：https://github.com/siquxhe/iceagent-core（来源上游 jiefing/OLD-agent）
 - 路线决策：**原生内置（In-process C++ applet + 原生 X11 窗口）**
-- 状态：规划阶段（P0 未开始）
+- 状态：P0 骨架已落地（任务栏 applet 本地编译通过）；P1 待启动
 
 ## 1. 目标与边界
 
@@ -71,7 +71,7 @@
 | `src/iceagent_panel.{h,cc}` | 任务栏 applet：状态显示、按钮、右键菜单、呼出/隐藏面板；继承 `IApplet`（参照 `src/aclock.cc`、`src/amailbox.cc`） |
 | `src/iceagent_view.{h,cc}` | 原生聊天面板：输入行、历史列表、会话/模型菜单、滚动与选区；参照 `src/atasks.cc`、`src/ylistbox.cc`、`src/yinputline.cc` |
 | `src/iceagent_core.{h,cc}` | IPC 客户端：进程拉起与回收、请求/响应配对、事件分发、断线与错误处理；封装 `YPipeReader` / `YSocket` |
-| `src/iceagent_json.{h,cc}`（或 vendored 单头解析器） | 协议子集 JSON 解析；上游当前无 JSON 解析器（见 §8） |
+| `src/iceagent_json.{h,cc}` | 协议子集 JSON 解析；vendoring 轻量 cJSON 双源文件进 WM 树（上游当前无 JSON 解析器，见 §8） |
 
 ### 3.2 修改文件（建议）
 
@@ -139,7 +139,7 @@
 | `iceagentPanelPosition` | enum | 任务栏右侧 | 面板/按钮在任务栏中的位置（左/右） |
 | `iceagentMaxHistory` | int | 200 | 历史列表保留的最大消息数 |
 
-凭据、加密密钥、会话历史与缓存一律由核心子进程的 `data/` 目录保存；WM 侧不单独持久化 API Key。
+凭据、加密密钥、会话历史与缓存一律由核心子进程保存到 XDG 目录（数据 `~/.local/share/iceagent/`，配置 `~/.config/iceagent/`，开发期可用环境变量覆盖）；WM 侧不单独持久化 API Key。
 
 ## 6. 分阶段路线
 
@@ -174,16 +174,17 @@
 - WM 退出时核心子进程树的清理路径。
 - 上游同步策略：新代码尽量收敛在独立文件，最小化对 `wmtaskbar.cc` 等上游文件的侵入，便于定期合并 `upstream/master`。
 
-## 7. 待决事项
+## 7. 已敲定决策（P1 前）
 
-1. 核心源码接入方式：vendoring 进本仓库 / git submodule / 同级外部目录，P1 前确定。
-2. 面板形态：任务栏窄条常驻，还是按钮呼出的较大原生面板窗口。
-3. 审批弹窗与输入控件的复用清单细化（`YMsgBox` / `YPopupWindow` / `YInputLine`）。
-4. 核心进程的工作目录与 `data/` 路径约定。
+1. **核心源码接入**：独立外部仓库，不进 WM 构建树。核心位于自有 fork `siquxhe/iceagent-core`；WM 侧只通过 `iceagentCoreCommand` 偏好项配置入口命令/路径，不把 Node/TS 源码 vendoring 进 WM 仓库，也不用 git submodule。
+2. **面板形态**：窄条状态徽章常驻任务栏（连接状态 / 会话数 / 待审批角标），点击呼出独立原生大窗承载聊天与审批；分两步实现。
+3. **JSON 解析器**：vendoring 轻量 cJSON 双源文件进 WM 树；不用 nlohmann/json（模板重、编译慢、体积膨胀），也不手写全量 JSON 解析。
+4. **数据目录**：遵循 XDG，数据 `~/.local/share/iceagent/`，配置 `~/.config/iceagent/`；WM spawn 核心时设定工作目录与 XDG 环境变量，路径可配置。
+5. **控件复用**（实现层已定）：审批弹窗 `YMsgBox`，输入 `YInputLine`，历史列表 `YListBox` + `YScrollView`，大窗 `YPopupWindow` / 独立 `YWindow`。
 
 ## 8. 风险与约束
 
-- **无现成 JSON 解析器**：上游 `src/` 内未包含 JSON 解析实现，需引入最小单头解析器或手写协议子集解析，避免拉入重型依赖。
+- **无现成 JSON 解析器**：上游 `src/` 内未包含 JSON 解析实现；按 §7 决策 vendoring 轻量 cJSON 双源文件，避免拉入重型模板依赖。
 - **长期 fork 维护**：本 applet 为应用专属，上游不会接收；分支需定期跟踪 `upstream/master` 补丁并处理冲突。
 - **运行时依赖**：目标机器需具备 Node.js >= 22.19；打包方案在 P4 确定。
 - **审批安全**：工具调用不得在面板侧静默执行；命令执行权限以核心 `approvals` 流程为准。
@@ -194,5 +195,6 @@
 ## 9. 参考链接
 
 - IceWM 上游：https://github.com/ice-wm/icewm
-- 核心原型 OLD-agent：https://github.com/jiefing/OLD-agent
+- 核心上游原型：https://github.com/jiefing/OLD-agent
+- 自有核心 fork：https://github.com/siquxhe/iceagent-core
 - 集成分支：https://github.com/siquxhe/icewm/tree/icewm-with-iceagent
