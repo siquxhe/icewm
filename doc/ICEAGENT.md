@@ -4,7 +4,7 @@
 - 集成分支：`icewm-with-iceagent`
 - 核心仓库（自有 fork）：https://github.com/siquxhe/iceagent-core（来源上游 jiefing/OLD-agent）
 - 路线决策：**原生内置（In-process C++ applet + 原生 X11 窗口）**
-- 状态：P0 骨架已落地（任务栏 applet 本地编译通过）；P1 待启动
+- 状态：P0 骨架、P1 IPC 通路与最小聊天面板已落地（WM 侧本地 Release 编译干净；核心 stdio 握手在本机通过 `app.info` / `providers.list` / `sessions.list` 联调）。当前 VM 无 X 显示、未配置提供商 API Key，端到端真实对话留待目标机验收。
 
 ## 1. 目标与边界
 
@@ -43,9 +43,9 @@
 │        └─ YMsgBox     工具调用审批弹窗                                        │
 │                                                                              │
 │  IceAgentCore（IPC 客户端）                                                   │
-│   ├─ YPipeReader：spawnvp 拉起核心进程                                       │
+│   ├─ 自建 stdio 双向管道：fork/execvp 拉起核心进程（读 stdout / 写 stdin）    │
 │   ├─ 行 JSON 帧：请求/响应按 id 关联，事件按 sessionId/runId 路由             │
-│   └─ IceAgentJson：协议子集 JSON 解析                                       │
+│   └─ IceAgentJson：协议子集 JSON 解析（cJSON）                               │
 └───────────────────────────────────────┬────────────────────────────────────┘
                                           │ stdio（行分隔 JSON）
 ┌───────────────────────────────────────▼────────────────────────────────────┐
@@ -64,29 +64,29 @@
 
 ## 3. 源码落点（对照上游）
 
-### 3.1 新增文件（建议）
+### 3.1 新增文件（落地记录）
 
-| 文件 | 职责 |
-| --- | --- |
-| `src/iceagent_panel.{h,cc}` | 任务栏 applet：状态显示、按钮、右键菜单、呼出/隐藏面板；继承 `IApplet`（参照 `src/aclock.cc`、`src/amailbox.cc`） |
-| `src/iceagent_view.{h,cc}` | 原生聊天面板：输入行、历史列表、会话/模型菜单、滚动与选区；参照 `src/atasks.cc`、`src/ylistbox.cc`、`src/yinputline.cc` |
-| `src/iceagent_core.{h,cc}` | IPC 客户端：进程拉起与回收、请求/响应配对、事件分发、断线与错误处理；封装 `YPipeReader` / `YSocket` |
-| `src/iceagent_json.{h,cc}` | 协议子集 JSON 解析；vendoring 轻量 cJSON 双源文件进 WM 树（上游当前无 JSON 解析器，见 §8） |
+| 文件 | 职责 | P1 状态 |
+| --- | --- | --- |
+| `src/iceagent_panel.{h,cc}` | 任务栏 applet：持有 `IceAgentCore` 与 `IceAgentView`，点击徽章切换聊天窗；继承 `IApplet`（参照 `src/aclock.cc`、`src/amailbox.cc`） | 已落地 |
+| `src/iceagent_view.{h,cc}` | 原生聊天面板：`YScrollView` + `YListBox` 历史、`YInputLine` 输入行；`text.delta` 拼草稿、`message.completed` 落条目 | 已落地（历史自动滚动、会话/模型菜单留 P2） |
+| `src/iceagent_core.{h,cc}` | IPC 客户端：自建 stdio 双向管道 + `fork/execvp` 拉起核心；请求/响应按 id 配对、事件分发、子进程回收（`YPidWaiter`） | 已落地 |
+| `src/iceagent_json.{h,cc}` | cJSON 包装：行缓冲、帧解析（响应/事件分类）、请求序列化；vendoring cJSON 双源文件 | 已落地 |
+| `src/cJSON.{h,c}` | vendored cJSON 1.7.19（MIT，MIT 许可头保留在源文件内） | 已落地 |
 
-### 3.2 修改文件（建议）
+### 3.2 修改文件（落地记录）
 
 | 文件 | 改动 |
 | --- | --- |
-| `src/CMakeLists.txt` | 在 `ICEWM_SRCS` 清单加入新 `.cc` 文件；不新增 Rust/动态库依赖 |
-| `src/wmtaskbar.cc` | `initApplets()` 按配置开关构造 `IceAgentPanel`；析构函数清理；`updateLayout()` 的 `LayoutInfo` 列表加入面板位置/边距/是否展开 |
-| `src/default.h` | 新增偏好键默认值（参照 `taskBarShowClock` 的声明位置） |
-| 偏好头文件（`yprefs.h` 等对应位置） | 用 `XIV/XSV/XFV` 宏声明新配置键 |
-| `src/wpixmaps.h` / `lib/icons/` | 状态图标（空闲/运行中/等待审批/错误）与像素资源 |
+| `CMakeLists.txt` | `PROJECT(ICEWM C CXX)` 启用 C 语言以编译 vendored `cJSON.c`；`ICEWM_SRCS` 加入新 `.cc` 与 `cJSON.c` |
+| `src/CMakeLists.txt` | 同上，`ICEWM_SRCS` 清单加入 `iceagent_panel/iceagent_json/iceagent_core/iceagent_view.cc` 与 `cJSON.c` |
+| `src/wmtaskbar.{h,cc}` | `initApplets()` 按 `taskBarShowIceAgent` 构造 `IceAgentPanel`；析构清理；`updateLayout()` 加入面板布局（P0） |
+| `src/default.h` | 新增偏好 `iceagentAutoStart`(bool,1)、`iceagentCoreCommand`(string,空)；注册 `IceAgentAutoStart`、`IceAgentCoreCommand` |
 
 ### 3.3 复用的上游机制
 
 - Applet 基类：`src/applet.h` 的 `IApplet : public YWindow`。
-- IPC：`src/ysocket.h`（`YSocket`，回调 `socketConnected/socketError/socketDataRead`）；`src/ypipereader.h`（`YPipeReader`，回调 `pipeDataRead/pipeError`，`spawnvp` 拉起外部程序）。
+- IPC：`src/ypipereader.h`（`YPipeReader`，只读子进程 stdout，其子进程 stdin 接 `/dev/null`，不支持双向写入）；`src/ysocket.h`（`YSocket`，`socketpair` 双向）。P1 因需要向核心 stdin 写请求，`IceAgentCore` 自建 stdio 双向管道，未复用 `YPipeReader`。
 - 控件：`YInputLine`、`YListBox`、`YLabel`、`YButton`、`YMenu`、`YPopupWindow`、`YMsgBox`、`YTooltip`。
 - 命令拉起：`YSMListener::runCommandOnce / runCommand`（邮箱 applet 同款路径）。
 - 定时器：`YTimer`（轮询/状态刷新，参照 `YClock::handleTimer`）。
@@ -151,10 +151,18 @@
 
 ### P1 —— IPC 通路与最小聊天
 
-- 引入最小 JSON 解析器，定义协议帧分包与错误处理。
-- `YPipeReader` 拉起 Node 核心，跑通 `app.info`、`providers.list`、`sessions.create`、`session.send`、`session.snapshot`。
-- 原生列表渲染历史；`text.delta` 拼接为草稿，`message.completed` 替换。
-- 验收：可发送一条消息并看到完整回复；核心重启后面板可恢复快照；协议错误有明确提示。
+**已落地（本地编译 + stdio 握手通过）**：
+
+- cJSON vendoring 与帧解析层（行缓冲、响应/事件分类、请求序列化）。
+- `IceAgentCore`：自建 stdio 双向管道，`fork/execvp` 拉起核心，事件驱动读、id 配对、`YPidWaiter` 回收子进程。
+- `IceAgentView`：`YScrollView` + `YListBox` 历史、`YInputLine` 输入；`text.delta` 拼草稿，`message.completed` 落条目；`run.state`/`tool.*`/`error` 事件渲染到状态行或系统条目。
+- 本机已跑通核心 `app.info`、`providers.list`、`sessions.list` 握手。
+
+**遗留 / 待目标机验收**：
+
+- 端到端真实对话：当前 VM 未配置提供商与 API Key，`session.send` 需先 `sessions.create`（project/providerId/modelId）；完整对话回复待目标机配置后验收。
+- 历史列表自动滚动到底部；会话创建/切换、模型选择、`session.snapshot` 恢复留 P2 接入。
+- 协议错误（`error` 帧 / 非 0 退出码）当前落到系统条目，错误码归类展示待 P2 细化。
 
 ### P2 —— 交互闭环
 

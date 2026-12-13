@@ -1,15 +1,20 @@
 /*
  * IceWM
  *
- * IceAgent task bar applet (P0 skeleton).
+ * IceAgent task bar applet.
  */
 
 #include "config.h"
 
 #include "iceagent_panel.h"
+#include "iceagent_view.h"
 #include "wpixmaps.h"
 #include "base.h"
 #include "prefs.h"
+#include "yapp.h"
+
+#include <cstdlib>
+#include <string>
 
 IceAgentPanel::IceAgentPanel(IAppletContainer* /*iapp*/, YWindow* parent):
     IApplet(this, parent),
@@ -17,7 +22,10 @@ IceAgentPanel::IceAgentPanel(IAppletContainer* /*iapp*/, YWindow* parent):
     fPainted(false),
     fBg(&clrLabel),
     fFg(&clrLabelText),
-    fFont()
+    fFont(),
+    fCore(nullptr),
+    fView(nullptr),
+    fViewVisible(false)
 {
     if (fFont == null)
         fFont = labelFontName;
@@ -26,13 +34,90 @@ IceAgentPanel::IceAgentPanel(IAppletContainer* /*iapp*/, YWindow* parent):
     setSize(unsigned(w + 6), unsigned(taskBarGraphHeight));
 
     setTitle("IceAgent");
-    setToolTip("IceAgent - AI Agent panel (skeleton)");
+    setToolTip("IceAgent - AI Agent panel");
     show();
+
+    fCore = new IceAgentCore();
+    fCore->setListener(this);
+
+    fView = new IceAgentView(nullptr);
+    fView->setCore(fCore);
+    fView->hide();
+
+    const char* cmd = iceagentCoreCommand;
+    if (iceagentAutoStart && cmd != nullptr && cmd[0] != '\0') {
+        const char* home = getenv("HOME");
+        std::string appRoot = std::string(home ? home : "") + "/.local/share/iceagent";
+        fCore->start(cmd, appRoot);
+    } else {
+        fView->appendSystem("核心未配置：请在 IceAgentCoreCommand 中设置启动命令");
+    }
 }
 
 IceAgentPanel::~IceAgentPanel()
 {
+    if (fCore)
+        fCore->stop();
+    delete fView;
+    delete fCore;
 }
+
+void IceAgentPanel::toggleView()
+{
+    if (fViewVisible) {
+        fView->hide();
+        fViewVisible = false;
+    } else {
+        fView->show();
+        fView->raise();
+        fViewVisible = true;
+    }
+}
+
+void IceAgentPanel::handleClick(const XButtonEvent& up, int /*count*/)
+{
+    if (up.button == 1)
+        toggleView();
+}
+
+// ---------------------------------------------------------------------------
+// IceAgentCoreListener
+// ---------------------------------------------------------------------------
+
+void IceAgentPanel::coreConnected()
+{
+    fView->setStatus("已连接核心");
+    fCore->appInfo();
+    fCore->listProviders();
+    fCore->listSessions();
+}
+
+void IceAgentPanel::coreDisconnected(int reason)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%d", reason);
+    fView->setStatus("核心已断开: " + std::string(buf));
+}
+
+void IceAgentPanel::coreResponse(long /*id*/, const IceAgentFrame& /*frame*/)
+{
+    // P1: responses are consumed through events and snapshots; nothing to do
+    // here yet.
+}
+
+void IceAgentPanel::coreEvent(const IceAgentFrame& frame)
+{
+    fView->renderEvent(frame);
+}
+
+void IceAgentPanel::coreError(const std::string& message)
+{
+    fView->appendSystem(message);
+}
+
+// ---------------------------------------------------------------------------
+// Applet painting
+// ---------------------------------------------------------------------------
 
 bool IceAgentPanel::picture()
 {
@@ -65,7 +150,7 @@ void IceAgentPanel::draw(Graphics& g)
 
 void IceAgentPanel::updateToolTip()
 {
-    setToolTip("IceAgent - AI Agent panel (skeleton)");
+    setToolTip("IceAgent - AI Agent panel");
 }
 
 // vim: set sw=4 ts=4 et:

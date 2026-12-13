@@ -43,6 +43,8 @@ XIV(bool, taskBarShowApmTime,                   true)
 XIV(bool, taskBarShowApmGraph,                  true)
 XIV(bool, taskBarShowMailboxStatus,             true)
 XIV(bool, taskBarShowIceAgent,                  false)
+XIV(bool, iceagentAutoStart,                    true)
+XSV(const char *, iceagentCoreCommand,          0)
 XIV(bool, taskBarShowStartMenu,                 true)
 XIV(bool, taskBarShowWindowListMenu,            true)
 XIV(bool, taskBarShowWorkspaces,                true)
@@ -331,6 +333,8 @@ cfoption icewm_preferences[] = {
     OBV("TaskBarShowAPMGraph",                  &taskBarShowApmGraph,           "Show battery status in graph mode"),
     OBV("TaskBarShowMailboxStatus",             &taskBarShowMailboxStatus,      "Show mailbox status on task bar"),
     OBV("TaskBarShowIceAgent",                  &taskBarShowIceAgent,           "Show IceAgent AI panel on task bar"),
+    OBV("IceAgentAutoStart",                    &iceagentAutoStart,             "Start the IceAgent core process together with the window manager"),
+    OSV("IceAgentCoreCommand",                   &iceagentCoreCommand,           "Command line used to launch the IceAgent core process (empty for the built-in default)"),
     OBV("TaskBarMailboxStatusBeepOnNewMail",    &beepOnNewMail,                 "Beep when new mail arrives"),
     OBV("TaskBarMailboxStatusCountMessages",    &countMailMessages,             "Count messages in mailbox"),
     OBV("TaskBarShowWorkspaces",                &taskBarShowWorkspaces,         "Show workspace switching buttons on task bar"),

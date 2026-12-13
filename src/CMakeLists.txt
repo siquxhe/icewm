@@ -473,8 +473,9 @@ SET(ICEWM_SRCS
     objbar.cc objbutton.cc objmenu.cc wmdock.cc
     wmmenu.cc wmprog.cc wmpref.cc atasks.cc aworkspaces.cc
     amailbox.cc aclock.cc acpustatus.cc amemstatus.cc
-    applet.cc iceagent_panel.cc apppstatus.cc aaddressbar.cc preview.cc
+    applet.cc iceagent_panel.cc iceagent_json.cc iceagent_core.cc iceagent_view.cc apppstatus.cc aaddressbar.cc preview.cc
     akeyboard.cc aapm.cc atray.cc ysmapp.cc yxtray.cc
+    cJSON.c
     )
 do_auto_inc_headers(ICEWM_SRCS)
 concat_dedup(icewm_libs itk ice ${sm_LIBS} ${fontconfig_LDFLAGS}
