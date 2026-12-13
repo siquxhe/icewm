@@ -24,6 +24,7 @@
 #include "amemstatus.h"
 #include "apppstatus.h"
 #include "amailbox.h"
+#include "iceagent_panel.h"
 #include "objbar.h"
 #include "objbutton.h"
 #include "atasks.h"
@@ -116,6 +117,7 @@ TaskBar::TaskBar(IApp *app, YWindow *aParent, YActionListener *wmActionListener,
     fWindowTray(nullptr),
     fKeyboardStatus(nullptr),
     fMailBoxControl(nullptr),
+    fIceAgent(nullptr),
     fMEMStatus(nullptr),
     fCPUStatus(nullptr),
     fApm(nullptr),
@@ -180,6 +182,7 @@ TaskBar::~TaskBar() {
     delete fClock; fClock = nullptr;
     delete fKeyboardStatus; fKeyboardStatus = nullptr;
     delete fMailBoxControl; fMailBoxControl = nullptr;
+    delete fIceAgent; fIceAgent = nullptr;
 #ifdef MEM_STATES
     delete fMEMStatus; fMEMStatus = nullptr;
 #endif
@@ -320,6 +323,11 @@ void TaskBar::initApplets() {
         fMailBoxControl = new MailBoxControl(app, smActionListener, this, this);
     } else
         fMailBoxControl = nullptr;
+
+    if (taskBarShowIceAgent)
+        fIceAgent = new IceAgentPanel(this, this);
+    else
+        fIceAgent = nullptr;
 
     if (configKeyboards.nonempty()) {
         fKeyboardStatus = new KeyboardStatus(app, this, this);
@@ -501,6 +509,10 @@ void TaskBar::updateLayout(unsigned &size_w, unsigned &size_h) {
             nw = LayoutInfo( *m, Over, Top, Show, Keep, 1, 1 );
             wlist.append(nw);
         }
+    }
+    if (fIceAgent) {
+        nw = LayoutInfo( fIceAgent, Over, Top, Show, Keep, 2, 2 );
+        wlist.append(nw);
     }
     if (fKeyboardStatus) {
         nw = LayoutInfo( fKeyboardStatus, Over, Top, Show, Keep, 1, 1 );

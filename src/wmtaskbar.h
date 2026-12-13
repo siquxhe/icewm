@@ -26,6 +26,7 @@ class AWorkspaces;
 class WorkspacesPane;
 class YXTray;
 class YSMListener;
+class IceAgentPanel;
 class TaskBar;
 class TaskBarApp;
 class TrayApp;
@@ -151,6 +152,7 @@ private:
     ClockSet* fClock;
     KeyboardStatus *fKeyboardStatus;
     MailBoxControl *fMailBoxControl;
+    IceAgentPanel *fIceAgent;
     MEMStatus *fMEMStatus;
     CPUStatusControl *fCPUStatus;
     YApm *fApm;
