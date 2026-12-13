@@ -200,7 +200,49 @@
 - **构建隔离**：WM 构建保持纯 C++/X11，不引入 Rust 工具链、不链接 GPU 后端。
 - **X11 限定**：面板与 applet 均为 X11 原生窗口；不承诺 Wayland 会话下行为。
 
-## 9. 参考链接
+## 9. Alpine Linux 适配实测记录
+
+### 9.1 实测环境
+
+- 根文件系统：Alpine 3.25.0 minirootfs（i386，chroot 方式）；工具链 gcc/g++ 15.2.0、cmake 4.3.4、musl libc。
+- 结论：WM 侧 IceAgent 全部新增文件在 musl 上编译并链接通过，产物 `icewm --version` 正常输出。
+
+### 9.2 实测可装依赖（apk）
+
+```sh
+# 工具链
+apk add build-base cmake pkgconf linux-headers git
+
+# NLS 头文件（libintl.h）
+apk add gettext-dev
+
+# X11 开发头
+apk add libx11-dev libxext-dev libxdamage-dev libxcomposite-dev \
+        libxfixes-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+        libxpm-dev libxi-dev
+
+# 图像 / 文本
+apk add freetype-dev fontconfig-dev fribidi-dev imlib2-dev
+
+# 核心运行时
+apk add nodejs npm
+```
+
+### 9.3 实测遇到的问题与处理
+
+| 问题 | 现象 | 处理 |
+| --- | --- | --- |
+| `pid_t` 未定义 | musl 不传递引入 `pid_t`，`iceagent_core.h` 编译报错 | 头文件显式 `#include <sys/types.h>`（已修复） |
+| 缺 `libintl.h` | 编译期找不到 gettext 头 | 安装 `gettext-dev` |
+| NLS 链接缺 `libintl_*` 符号 | Alpine 无 `intl.pc`，`find_package(Intl)` 的 `Intl::Intl` 目标未生效，链接失败 | 临时 `-DENABLE_NLS=off` 绕过；若需保留多语言，打包链接阶段手动追加 `-lintl` |
+| 受限容器无 `/proc` | make 并行 job pipe 报 `Function not implemented` | 用 `make -j1` 单线程编译 |
+
+### 9.4 未覆盖项
+
+- 本次实测为 i386（32 位）根文件系统；x86_64 / aarch64 的 64 位构建未在本机实跑，架构相关问题需在对应架构复核。
+- 核心 Node 侧：`pi-tui` 原生预编译二进制为 glibc 链接，musl 上懒加载失败被容错吞掉，仅剪贴板辅助降级；真实模型对话链路需在装好提供商 Key 的目标机验收。
+
+## 10. 参考链接
 
 - IceWM 上游：https://github.com/ice-wm/icewm
 - 核心上游原型：https://github.com/jiefing/OLD-agent
