@@ -252,7 +252,8 @@ apk add nodejs npm
 
 ### 9.5 未覆盖项
 
-- aarch64 构建未在本机实跑，架构相关问题需在对应机器复核。
+- **ARM / RISC-V 架构未实测**：尝试在 x86_64 本机用 qemu-user-static 跨架构模拟 armhf / armv7 / aarch64 / riscv64 的 Alpine 3.21。宿主 qemu 为 6.2，与 Alpine 3.21 musl 二进制不兼容——shell 内建命令可运行，但外部原生程序（busybox applet、`apk`、`gcc`）一启动即段错误，无法装包或编译。这是模拟层兼容限制，非本项目代码问题。arm / aarch64 / riscv64 需在对应架构真机，或更新版 qemu（≥8）环境复核。
+- 源码层面的架构无关性判断：WM 侧为纯 C++11/20 + Xlib/Xft，无 x86 内联汇编；vendored cJSON 为标准 C；本轮已修的可移植性点仅 `pid_t` 头文件。
 - 真实模型对话链路（提供商 Key、MCP 工具调用、审批流）需在配好凭证的目标机验收；本轮仅验证核心启动与只读方法通路。
 
 ## 10. 参考链接
