@@ -181,6 +181,7 @@
 - Node 运行时依赖说明（系统 Node >= 22.19 或随包携带）。
 - WM 退出时核心子进程树的清理路径。
 - 上游同步策略：新代码尽量收敛在独立文件，最小化对 `wmtaskbar.cc` 等上游文件的侵入，便于定期合并 `upstream/master`。
+- **一键安装包**：独立于 WM 源码树，由 `pack.sh` 组装 tarball（WM 源码 + 核心负载 `dist/src/data 模板/node_modules` + `run.sh`）。目标机解压后执行 `run.sh`：识别 Alpine/Debian 并在线安装系统开发依赖 → CMake Release 编译（`ENABLE_NLS=off`、`CONFIG_FDO_MENUS=off`）→ `cmake --install` → 核心部署到 `${prefix}/share/iceagent/core` → 在 `~/.icewm/preferences` 写入 `taskBarShowIceAgent`/`iceagentAutoStart`/`iceagentCoreCommand` 三键。源码包不含系统库与 Node 运行时；核心 `node_modules` 已随包携带。
 
 ## 7. 已敲定决策（P1 前）
 
