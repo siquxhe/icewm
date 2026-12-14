@@ -268,7 +268,12 @@ VirtualBox + Alpine 3.25 i686 真机测试暴露并修复以下问题：
 | DEF-002 | 高 | `run.sh` 写入小写偏好键（`taskBarShowIceAgent` 等），与 `default.h` 中 OBV/OSV 注册的 CamelCase 键不符，面板从未创建 | 偏好键改为 `TaskBarShowIceAgent`、`IceAgentAutoStart`、`IceAgentCoreCommand` |
 | DEF-003 | 中 | 全新 Alpine minirootfs 缺 `bash`（脚本 shebang）与 `perl`（`pod2man` 生成 man 页），安装必然中断两次 | Alpine / Debian 依赖清单均补入 `bash`、`perl` |
 
-验证：chroot64（musl x86_64）全目标编译通过，`icewm --version` 正常；GUI 崩溃复测（徽章出现 → 弹出聊天窗 → 核心进程存在 → `app.info` 握手）需在有 X 显示的真机或 VM 完成。
+复测（VirtualBox + Alpine 3.25 i686 真机，新 tarball）：编译部署通过，Xorg + IceWM + node 核心进程存活无 SIGSEGV；任务栏徽章出现、点击弹出 480×360 聊天窗、输入回车后历史区落条目并清空输入框；核心 `stdio.js` 自动启动。端到端真实对话已验证：LongCat（`openai-compatible`，`https://api.longcat.chat/openai`，模型 `LongCat-2.5`）经 `providers.save`/`providers.test` 配置，`session.send` 事件流 `starting → running → text.delta → message.completed → usage → completed` 完整，返回 `1+1=2`。
+
+### 10.1 P1 遗留限制（复测确认）
+
+- **活动会话不跨重启恢复**：核心 `AgentCore.create()` 只加载 `sessions/index.json`，不恢复 `this.active`；WM 重启后 UI 直接发消息不会自动落回上一会话，需先经 `sessions.open` 恢复。
+- **会话切换菜单未实现**：UI 的会话列表/切换菜单属 P2，当前面板只有单会话视图。
 
 ## 11. 参考链接
 
