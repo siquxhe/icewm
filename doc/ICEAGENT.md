@@ -4,7 +4,7 @@
 - 集成分支：`icewm-with-iceagent`
 - 核心仓库（自有 fork）：https://github.com/siquxhe/iceagent-core（来源上游 jiefing/OLD-agent）
 - 路线决策：**原生内置（In-process C++ applet + 原生 X11 窗口）**
-- 状态：P0 骨架、P1 IPC 通路与最小聊天面板已落地（WM 侧本地 Release 编译干净；核心 stdio 握手在本机通过 `app.info` / `providers.list` / `sessions.list` 联调）。当前 VM 无 X 显示、未配置提供商 API Key，端到端真实对话留待目标机验收。
+- 状态：P0 骨架、P1 IPC 通路与最小聊天面板已落地；P1 收尾完成——活动会话跨重启恢复已打通（核心持久化 `activeSessionId` 到 `ui.json` 并在启动时找回，WM 启动后按 `app.info` 拉 `session.snapshot` 回放历史）。WM 侧本地 Release 编译干净；核心 stdio 握手在本机通过 `app.info` / `providers.list` / `sessions.list` 联调。当前 VM 无 X 显示、未配置提供商 API Key，端到端真实对话留待目标机验收。P2（会话切换菜单）尚未开始。
 
 ## 1. 目标与边界
 
@@ -270,10 +270,10 @@ VirtualBox + Alpine 3.25 i686 真机测试暴露并修复以下问题：
 
 复测（VirtualBox + Alpine 3.25 i686 真机，新 tarball）：编译部署通过，Xorg + IceWM + node 核心进程存活无 SIGSEGV；任务栏徽章出现、点击弹出 480×360 聊天窗、输入回车后历史区落条目并清空输入框；核心 `stdio.js` 自动启动。端到端真实对话已验证：LongCat（`openai-compatible`，`https://api.longcat.chat/openai`，模型 `LongCat-2.5`）经 `providers.save`/`providers.test` 配置，`session.send` 事件流 `starting → running → text.delta → message.completed → usage → completed` 完整，返回 `1+1=2`。
 
-### 10.1 P1 遗留限制（复测确认）
+### 10.1 遗留限制（复测确认）
 
-- **活动会话不跨重启恢复**：核心 `AgentCore.create()` 只加载 `sessions/index.json`，不恢复 `this.active`；WM 重启后 UI 直接发消息不会自动落回上一会话，需先经 `sessions.open` 恢复。
-- **会话切换菜单未实现**：UI 的会话列表/切换菜单属 P2，当前面板只有单会话视图。
+- **活动会话跨重启恢复（已修复）**：核心 `AgentCore` 把当前活动会话 id 持久化到 `ui.json`，启动时按 id 从 `sessions/index.json` 找回；创建/打开/切换模型后落盘，仅切换背景时保留该 id。WM 面板启动后由 `app.info` 取 `activeSessionId`，再拉 `session.snapshot` 回放历史。已在本机 x86_64 以临时数据目录跑通真实 stdio 重启握手（创建会话 → 退出 → 重启 → `app.info` 返回同一 `activeSessionId`）。
+- **会话切换菜单未实现（P2）**：UI 的会话列表/切换菜单属 P2，当前面板只有单会话视图；`sessions.list` 响应在 WM 侧暂未消费。
 
 ## 11. 参考链接
 
