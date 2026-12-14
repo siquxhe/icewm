@@ -258,7 +258,19 @@ apk add nodejs npm
 - 源码层面的架构无关性判断：WM 侧为纯 C++11/20 + Xlib/Xft，无 x86 内联汇编；vendored cJSON 为标准 C；本轮已修的可移植性点仅 `pid_t` 头文件。
 - 真实模型对话链路（提供商 Key、MCP 工具调用、审批流）需在配好凭证的目标机验收；本轮仅验证核心启动与只读方法通路。
 
-## 10. 参考链接
+## 10. VM 实测缺陷修复记录
+
+VirtualBox + Alpine 3.25 i686 真机测试暴露并修复以下问题：
+
+| ID | 严重度 | 缺陷 | 修复 |
+| --- | --- | --- | --- |
+| DEF-001 | 阻塞 | `IceAgentView` 构造函数先 `setSize()` 触发 `configure()`，而 `fStatus/fScroll/fInput` 尚未创建，`configure()` 解引用空指针导致 IceWM SIGSEGV（退出码 139） | `setSize()` 移到三个子控件创建并 `show()` 之后；`configure()` 开头增加 `if (!fStatus || !fScroll || !fInput) return;` 防御 |
+| DEF-002 | 高 | `run.sh` 写入小写偏好键（`taskBarShowIceAgent` 等），与 `default.h` 中 OBV/OSV 注册的 CamelCase 键不符，面板从未创建 | 偏好键改为 `TaskBarShowIceAgent`、`IceAgentAutoStart`、`IceAgentCoreCommand` |
+| DEF-003 | 中 | 全新 Alpine minirootfs 缺 `bash`（脚本 shebang）与 `perl`（`pod2man` 生成 man 页），安装必然中断两次 | Alpine / Debian 依赖清单均补入 `bash`、`perl` |
+
+验证：chroot64（musl x86_64）全目标编译通过，`icewm --version` 正常；GUI 崩溃复测（徽章出现 → 弹出聊天窗 → 核心进程存在 → `app.info` 握手）需在有 X 显示的真机或 VM 完成。
+
+## 11. 参考链接
 
 - IceWM 上游：https://github.com/ice-wm/icewm
 - 核心上游原型：https://github.com/jiefing/OLD-agent

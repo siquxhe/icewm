@@ -21,7 +21,6 @@ IceAgentView::IceAgentView(YWindow* parent):
     fInput(nullptr),
     fDraft(nullptr)
 {
-    setSize(480, 360);
     setTitle("IceAgent");
 
     fStatus = new YLabel("IceAgent: connecting...", this);
@@ -36,6 +35,9 @@ IceAgentView::IceAgentView(YWindow* parent):
     fScroll->show();
     fList->show();
     fInput->show();
+
+    // 子控件创建完成后再设尺寸：setSize() 会触发 configure()，此时指针必须已就位。
+    setSize(480, 360);
 }
 
 IceAgentView::~IceAgentView()
@@ -46,6 +48,9 @@ void IceAgentView::configure(const YRect2& r)
 {
     YWindow::configure(r);
     if (!r.resized())
+        return;
+    // 构造早期（子控件尚未创建）可能被回调；此时直接返回，避免解引用空指针。
+    if (!fStatus || !fScroll || !fInput)
         return;
 
     int w = r.width();
