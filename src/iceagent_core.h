@@ -54,6 +54,13 @@ public:
     void openSession(const std::string& sessionId);
     void requestSnapshot(const std::string& sessionId);
 
+    // P2 model / run / approval / compaction calls.
+    void listModels();
+    void selectModel(const std::string& providerId, const std::string& modelId);
+    void stopRun();
+    void compactContext(const std::string& instructions);
+    void respondApproval(const std::string& id, bool allowed);
+
 private:
     // YPollBase
     virtual void notifyRead();

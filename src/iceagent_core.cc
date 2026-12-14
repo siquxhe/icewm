@@ -314,4 +314,43 @@ void IceAgentCore::sendMessage(const std::string& text)
     writeLine(builder.build());
 }
 
+void IceAgentCore::listModels()
+{
+    sendRequest("models.list");
+}
+
+void IceAgentCore::selectModel(const std::string& providerId, const std::string& modelId)
+{
+    long id = fNextId++;
+    fMethodByRequest[id] = "session.model";
+    IceAgentBuilder builder(id, "session.model");
+    builder.paramString("providerId", providerId);
+    builder.paramString("modelId", modelId);
+    writeLine(builder.build());
+}
+
+void IceAgentCore::stopRun()
+{
+    sendRequest("run.stop");
+}
+
+void IceAgentCore::compactContext(const std::string& instructions)
+{
+    long id = fNextId++;
+    fMethodByRequest[id] = "session.compact";
+    IceAgentBuilder builder(id, "session.compact");
+    builder.paramString("instructions", instructions);
+    writeLine(builder.build());
+}
+
+void IceAgentCore::respondApproval(const std::string& id, bool allowed)
+{
+    long rid = fNextId++;
+    fMethodByRequest[rid] = "approval.respond";
+    IceAgentBuilder builder(rid, "approval.respond");
+    builder.paramString("id", id);
+    builder.paramBool("allowed", allowed);
+    writeLine(builder.build());
+}
+
 // vim: set sw=4 ts=4 et:

@@ -80,6 +80,18 @@ std::string IceAgentJson::asString() const
     return v ? std::string(v) : std::string();
 }
 
+std::string IceAgentJson::dump() const
+{
+    if (!fNode)
+        return std::string();
+    char* printed = cJSON_PrintUnformatted(fNode);
+    if (printed == nullptr)
+        return std::string();
+    std::string out(printed);
+    std::free(printed);
+    return out;
+}
+
 std::string IceAgentJson::getString(const char* key) const
 {
     IceAgentJson child = object(key);

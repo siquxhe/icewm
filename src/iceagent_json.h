@@ -42,6 +42,8 @@ public:
 
     std::string getString(const char* key) const;
     std::string asString() const;
+    // Serialise the node as an unformatted JSON string (empty when null).
+    std::string dump() const;
     int getInt(const char* key, int fallback = 0) const;
     double getDouble(const char* key, double fallback = 0.0) const;
     bool getBool(const char* key, bool fallback = false) const;
