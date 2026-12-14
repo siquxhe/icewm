@@ -12,6 +12,8 @@
 #include "base.h"
 #include "prefs.h"
 #include "yapp.h"
+#include "ymenu.h"
+#include "ymenuitem.h"
 
 #include <cstdlib>
 #include <string>
@@ -78,6 +80,8 @@ void IceAgentPanel::handleClick(const XButtonEvent& up, int /*count*/)
 {
     if (up.button == 1)
         toggleView();
+    else if (up.button == 3)
+        popupSessionMenu(up);
 }
 
 // ---------------------------------------------------------------------------
@@ -114,7 +118,7 @@ void IceAgentPanel::coreResponse(long /*id*/, const IceAgentFrame& frame, const 
     } else if (method == "session.snapshot" || method == "sessions.open") {
         fView->renderSnapshot(frame.result);
     } else if (method == "sessions.list") {
-        // P2: populate the session switch menu from the session array.
+        refreshSessions(frame.result);
     }
 }
 
@@ -126,6 +130,54 @@ void IceAgentPanel::coreEvent(const IceAgentFrame& frame)
 void IceAgentPanel::coreError(const std::string& message)
 {
     fView->appendSystem(message);
+}
+
+void IceAgentPanel::refreshSessions(const IceAgentJson& sessions)
+{
+    fSessions.clear();
+    int n = sessions.arraySize();
+    for (int i = 0; i < n; ++i) {
+        IceAgentJson s = sessions.item(i);
+        std::string id = s.getString("id");
+        if (id.empty())
+            continue;
+        std::string project = s.getString("project");
+        std::string model = s.getString("modelId");
+        std::string label = project.empty() ? model : project + " · " + model;
+        fSessions.push_back({ id, label });
+    }
+}
+
+void IceAgentPanel::popupSessionMenu(const XButtonEvent& up)
+{
+    fActionToSession.clear();
+    fSessionMenu = new YMenu();
+    fSessionMenu->setActionListener(this);
+
+    if (fSessions.empty()) {
+        fSessionMenu->addItem("No sessions", -2, mstring(""), actionNull)->setEnabled(false);
+    } else {
+        for (size_t i = 0; i < fSessions.size(); ++i) {
+            YAction action;
+            fActionToSession[action.ident()] = fSessions[i].id;
+            fSessionMenu->addItem(mstring(fSessions[i].label.c_str()), -2,
+                                  mstring(fSessions[i].id.c_str()), action);
+        }
+    }
+
+    fSessionMenu->popup(nullptr, nullptr, nullptr, up.x_root, up.y_root,
+                        YPopupWindow::pfCanFlipVertical |
+                        YPopupWindow::pfCanFlipHorizontal |
+                        YPopupWindow::pfPopupMenu);
+}
+
+void IceAgentPanel::actionPerformed(YAction action, unsigned int /*modifiers*/)
+{
+    auto it = fActionToSession.find(action.ident());
+    if (it == fActionToSession.end())
+        return;
+    if (fCore)
+        fCore->openSession(it->second);
 }
 
 // ---------------------------------------------------------------------------
