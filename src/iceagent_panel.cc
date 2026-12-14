@@ -50,7 +50,7 @@ IceAgentPanel::IceAgentPanel(IAppletContainer* /*iapp*/, YWindow* parent):
         std::string appRoot = std::string(home ? home : "") + "/.local/share/iceagent";
         fCore->start(cmd, appRoot);
     } else {
-        fView->appendSystem("核心未配置：请在 IceAgentCoreCommand 中设置启动命令");
+        fView->appendSystem("Core not configured: set the launch command in IceAgentCoreCommand");
     }
 }
 
@@ -86,7 +86,7 @@ void IceAgentPanel::handleClick(const XButtonEvent& up, int /*count*/)
 
 void IceAgentPanel::coreConnected()
 {
-    fView->setStatus("已连接核心");
+    fView->setStatus("Core connected");
     fCore->appInfo();
     fCore->listProviders();
     fCore->listSessions();
@@ -96,13 +96,26 @@ void IceAgentPanel::coreDisconnected(int reason)
 {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%d", reason);
-    fView->setStatus("核心已断开: " + std::string(buf));
+    fView->setStatus("Core disconnected: " + std::string(buf));
 }
 
-void IceAgentPanel::coreResponse(long /*id*/, const IceAgentFrame& /*frame*/)
+void IceAgentPanel::coreResponse(long /*id*/, const IceAgentFrame& frame, const std::string& method)
 {
-    // P1: responses are consumed through events and snapshots; nothing to do
-    // here yet.
+    if (!frame.result.valid()) {
+        if (frame.error.valid())
+            fView->appendSystem(frame.error.getString("message"));
+        return;
+    }
+
+    if (method == "app.info") {
+        std::string active = frame.result.getString("activeSessionId");
+        if (!active.empty())
+            fCore->requestSnapshot(active);
+    } else if (method == "session.snapshot" || method == "sessions.open") {
+        fView->renderSnapshot(frame.result);
+    } else if (method == "sessions.list") {
+        // P2: populate the session switch menu from the session array.
+    }
 }
 
 void IceAgentPanel::coreEvent(const IceAgentFrame& frame)

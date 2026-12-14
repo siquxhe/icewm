@@ -35,7 +35,7 @@ private:
     // IceAgentCoreListener
     virtual void coreConnected() override;
     virtual void coreDisconnected(int reason) override;
-    virtual void coreResponse(long id, const IceAgentFrame& frame) override;
+    virtual void coreResponse(long id, const IceAgentFrame& frame, const std::string& method) override;
     virtual void coreEvent(const IceAgentFrame& frame) override;
     virtual void coreError(const std::string& message) override;
 

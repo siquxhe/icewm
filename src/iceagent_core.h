@@ -7,6 +7,7 @@
 #include <sys/types.h>
 #include <string>
 #include <vector>
+#include <map>
 
 // Listener for the IceAgent core IPC channel. All callbacks are issued from
 // the window manager's main loop while the core process is alive.
@@ -14,7 +15,7 @@ class IceAgentCoreListener {
 public:
     virtual void coreConnected() = 0;
     virtual void coreDisconnected(int reason) = 0;
-    virtual void coreResponse(long id, const IceAgentFrame& frame) = 0;
+    virtual void coreResponse(long id, const IceAgentFrame& frame, const std::string& method) = 0;
     virtual void coreEvent(const IceAgentFrame& frame) = 0;
     virtual void coreError(const std::string& message) = 0;
 protected:
@@ -44,14 +45,14 @@ public:
     void stop();
     bool isRunning() const { return fRunning; }
 
-    // Send a parameter-less request; returns the assigned request id.
-    long request(const std::string& method);
-
     // High-level P1 convenience calls.
     void appInfo();
     void listProviders();
     void listSessions();
     void sendMessage(const std::string& text);
+    // P1/P2 session calls.
+    void openSession(const std::string& sessionId);
+    void requestSnapshot(const std::string& sessionId);
 
 private:
     // YPollBase
@@ -67,9 +68,11 @@ private:
     void closeChild();
     static void splitCommandLine(const std::string& cmd,
                                  std::vector<std::string>& argv);
+    long sendRequest(const std::string& method);
 
     IceAgentCoreListener* fListener;
     IceAgentLineBuffer fLines;
+    std::map<long, std::string> fMethodByRequest;
     long fNextId;
     pid_t fPid;
     int fReadFd;
