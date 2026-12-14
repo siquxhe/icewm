@@ -124,7 +124,17 @@ void IceAgentView::renderEvent(const IceAgentFrame& frame)
     } else if (type == "tool.started") {
         setStatus("Tool: " + data.getString("name"));
     } else if (type == "tool.completed") {
-        setStatus("Tool finished");
+        std::string name = data.getString("name");
+        bool isError = data.getBool("isError");
+        setStatus(std::string("Tool ") + (isError ? "failed: " : "finished: ") + name);
+    } else if (type == "context.compacted") {
+        if (data.getBool("aborted")) {
+            appendSystem("Context compaction aborted");
+        } else if (!data.getString("error").empty()) {
+            appendSystem("Compaction failed: " + data.getString("error"));
+        } else {
+            appendSystem("Context compacted");
+        }
     } else if (type == "error") {
         appendSystem(data.getString("message"));
     }
