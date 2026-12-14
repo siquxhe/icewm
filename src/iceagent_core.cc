@@ -216,10 +216,18 @@ void IceAgentCore::drainRead()
         if (!IceAgentParser::parseFrame(line, frame))
             continue;
         switch (frame.kind) {
-            case IceAgentFrameResponse:
+            case IceAgentFrameResponse: {
+                long rid = frame.id.empty() ? -1 : std::stol(frame.id);
+                std::string method;
+                auto it = fMethodByRequest.find(rid);
+                if (it != fMethodByRequest.end()) {
+                    method = it->second;
+                    fMethodByRequest.erase(it);
+                }
                 if (fListener)
-                    fListener->coreResponse(std::stol(frame.id), frame);
+                    fListener->coreResponse(rid, frame, method);
                 break;
+            }
             case IceAgentFrameEvent:
                 if (fListener)
                     fListener->coreEvent(frame);
@@ -255,9 +263,10 @@ void IceAgentCore::writeLine(const std::string& line)
     writeAll("\n", 1);
 }
 
-long IceAgentCore::request(const std::string& method)
+long IceAgentCore::sendRequest(const std::string& method)
 {
     long id = fNextId++;
+    fMethodByRequest[id] = method;
     IceAgentBuilder builder(id, method);
     writeLine(builder.build());
     return id;
@@ -265,22 +274,41 @@ long IceAgentCore::request(const std::string& method)
 
 void IceAgentCore::appInfo()
 {
-    request("app.info");
+    sendRequest("app.info");
 }
 
 void IceAgentCore::listProviders()
 {
-    request("providers.list");
+    sendRequest("providers.list");
 }
 
 void IceAgentCore::listSessions()
 {
-    request("sessions.list");
+    sendRequest("sessions.list");
+}
+
+void IceAgentCore::openSession(const std::string& sessionId)
+{
+    long id = fNextId++;
+    fMethodByRequest[id] = "sessions.open";
+    IceAgentBuilder builder(id, "sessions.open");
+    builder.paramString("id", sessionId);
+    writeLine(builder.build());
+}
+
+void IceAgentCore::requestSnapshot(const std::string& sessionId)
+{
+    long id = fNextId++;
+    fMethodByRequest[id] = "session.snapshot";
+    IceAgentBuilder builder(id, "session.snapshot");
+    builder.paramString("id", sessionId);
+    writeLine(builder.build());
 }
 
 void IceAgentCore::sendMessage(const std::string& text)
 {
     long id = fNextId++;
+    fMethodByRequest[id] = "session.send";
     IceAgentBuilder builder(id, "session.send");
     builder.paramString("text", text);
     writeLine(builder.build());

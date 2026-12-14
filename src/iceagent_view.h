@@ -41,6 +41,10 @@ public:
     void setStatus(const std::string& text);
     void renderEvent(const IceAgentFrame& frame);
 
+    // P1: restore history from a session.snapshot response.
+    void clearHistory();
+    void renderSnapshot(const IceAgentJson& result);
+
     // YInputListener
     virtual void inputReturn(YInputLine* input, bool control);
     virtual void inputEscape(YInputLine* input);

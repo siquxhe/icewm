@@ -36,7 +36,8 @@ IceAgentView::IceAgentView(YWindow* parent):
     fList->show();
     fInput->show();
 
-    // 子控件创建完成后再设尺寸：setSize() 会触发 configure()，此时指针必须已就位。
+    // Set the size after child widgets exist: setSize() triggers configure(),
+    // at which point the pointers must already be in place.
     setSize(480, 360);
 }
 
@@ -49,7 +50,8 @@ void IceAgentView::configure(const YRect2& r)
     YWindow::configure(r);
     if (!r.resized())
         return;
-    // 构造早期（子控件尚未创建）可能被回调；此时直接返回，避免解引用空指针。
+    // configure() may fire early before child widgets exist; bail out to
+    // avoid dereferencing a null pointer.
     if (!fStatus || !fScroll || !fInput)
         return;
 
@@ -68,13 +70,13 @@ void IceAgentView::appendEntry(const mstring& text)
 
 void IceAgentView::appendEntry(const std::string& role, const std::string& text)
 {
-    const char* prefix = (role == "user") ? "你: " : "助手: ";
+    const char* prefix = (role == "user") ? "You: " : "Assistant: ";
     appendEntry(mstring(prefix) + mstring(text.c_str()));
 }
 
 void IceAgentView::appendSystem(const std::string& text)
 {
-    appendEntry(mstring("系统: ") + mstring(text.c_str()));
+    appendEntry(mstring("System: ") + mstring(text.c_str()));
 }
 
 void IceAgentView::setStatus(const std::string& text)
@@ -106,10 +108,10 @@ void IceAgentView::renderEvent(const IceAgentFrame& frame)
     IceAgentJson data = frame.event.object("data");
 
     if (type == "run.state") {
-        setStatus("状态: " + data.getString("state"));
+        setStatus("State: " + data.getString("state"));
     } else if (type == "text.delta") {
         std::string delta = data.getString("text");
-        IceAgentEntry* draft = ensureDraft(mstring("助手: "));
+        IceAgentEntry* draft = ensureDraft(mstring("Assistant: "));
         mstring current = draft->getText();
         draft->setText(current + mstring(delta.c_str()));
     } else if (type == "message.completed") {
@@ -120,9 +122,9 @@ void IceAgentView::renderEvent(const IceAgentFrame& frame)
         if (!text.empty())
             appendEntry(role, text);
     } else if (type == "tool.started") {
-        setStatus("工具: " + data.getString("name"));
+        setStatus("Tool: " + data.getString("name"));
     } else if (type == "tool.completed") {
-        setStatus("工具完成");
+        setStatus("Tool finished");
     } else if (type == "error") {
         appendSystem(data.getString("message"));
     }
@@ -147,6 +149,31 @@ void IceAgentView::inputEscape(YInputLine* /*input*/)
 
 void IceAgentView::inputLostFocus(YInputLine* /*input*/)
 {
+}
+
+void IceAgentView::clearHistory()
+{
+    if (!fList)
+        return;
+    while (fList->getItemCount() > 0) {
+        YListItem* item = fList->getItem(0);
+        fList->removeItem(item);
+    }
+    fDraft = nullptr;
+}
+
+void IceAgentView::renderSnapshot(const IceAgentJson& result)
+{
+    clearHistory();
+    IceAgentJson messages = result.object("messages");
+    int n = messages.arraySize();
+    for (int i = 0; i < n; ++i) {
+        IceAgentJson m = messages.item(i);
+        std::string role = m.getString("role");
+        std::string text = m.getString("text");
+        if (!text.empty())
+            appendEntry(role, text);
+    }
 }
 
 // vim: set sw=4 ts=4 et:
