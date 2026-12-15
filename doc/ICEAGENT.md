@@ -4,7 +4,7 @@
 - 集成分支：`icewm-with-iceagent`
 - 核心仓库（自有 fork）：https://github.com/siquxhe/iceagent-core（来源上游 jiefing/OLD-agent）
 - 路线决策：**原生内置（In-process C++ applet + 原生 X11 窗口）**
-- 状态：P0 骨架、P1 IPC 通路与最小聊天面板已落地；P1 收尾完成——活动会话跨重启恢复已打通（核心持久化 `activeSessionId` 到 `ui.json` 并在启动时找回，WM 启动后按 `app.info` 拉 `session.snapshot` 回放历史）。P2 交互闭环已落地：右键徽章菜单含会话切换、模型切换、停止运行、上下文压缩；工具审批经 `YMsgBox` 弹窗确认后 `approval.respond` 回复。WM 侧 Release 编译干净（Alpine x86_64 musl chroot 增量 + 强制重编均无 error/warning）；核心 stdio 握手在本机通过 `app.info` / `providers.list` / `sessions.list` 联调。当前 VM 无 X 显示、未配置提供商 API Key，端到端真实对话与审批/模型/压缩链路留待目标机验收。剩余待做：新建会话 UI（`sessions.create` 需选 project/providerId/modelId）、P3 提供商/技能/MCP 配置面板。
+- 状态：P0 骨架、P1 IPC 通路与最小聊天面板已落地；P1 收尾完成——活动会话跨重启恢复已打通（核心持久化 `activeSessionId` 到 `ui.json` 并在启动时找回，WM 启动后按 `app.info` 拉 `session.snapshot` 回放历史）。P2 交互闭环已落地：右键徽章菜单含会话切换、模型切换、停止运行、上下文压缩；工具审批经 `YMsgBox` 弹窗确认后 `approval.respond` 回复。WM 侧 Release 编译干净（Alpine x86_64 musl chroot 增量 + 强制重编均无 error/warning）；核心 stdio 握手在本机通过 `app.info` / `providers.list` / `sessions.list` 联调。当前 VM 无 X 显示、未配置提供商 API Key，端到端真实对话与审批/模型/压缩链路留待目标机验收。v3.0 复测两项缺陷已修：DEF-004（WM 侧响应读取循环与行解析分离，此前核心响应被整体丢弃）、DEF-005（核心无 `activeSessionId` 或其失效时回退到最新会话）。剩余待做：新建会话 UI（`sessions.create` 需选 project/providerId/modelId）、P3 提供商/技能/MCP 配置面板。
 
 ## 1. 目标与边界
 
@@ -19,7 +19,7 @@
 | 界面形态 | IceWM 原生 C++ 控件 | 复用 IceWM 自带 Y* 工具包，不引入 Qt/GTK/EGUI |
 | 窗口类型 | 原生 X11 窗口（`YWindow` / `YPopupWindow`） | 无 GPU 后端，不做 XEMBED 嵌入 GL 表面 |
 | Agent 核心 | Node.js / TypeScript 子进程 | 复用 OLD-agent 的 Pi Coding Agent SDK + MCP SDK 与既有协议 |
-| 前端技术栈 | 不进入 WM 构建 | 现有 Rust/egui 前端在本路线中弃用；WM 构建不混 Rust 工具链 |
+| 前端技术栈 | 不进入 WM 构建 | 现有 Rust/egui 前端在本路线弃用；WM 构建不混 Rust 工具链 |
 
 ### 1.3 非目标
 
@@ -275,6 +275,8 @@ VirtualBox + Alpine 3.25 i686 真机测试暴露并修复以下问题：
 | DEF-001 | 阻塞 | `IceAgentView` 构造函数先 `setSize()` 触发 `configure()`，而 `fStatus/fScroll/fInput` 尚未创建，`configure()` 解引用空指针导致 IceWM SIGSEGV（退出码 139） | `setSize()` 移到三个子控件创建并 `show()` 之后；`configure()` 开头增加 `if (!fStatus || !fScroll || !fInput) return;` 防御 |
 | DEF-002 | 高 | `run.sh` 写入小写偏好键（`taskBarShowIceAgent` 等），与 `default.h` 中 OBV/OSV 注册的 CamelCase 键不符，面板从未创建 | 偏好键改为 `TaskBarShowIceAgent`、`IceAgentAutoStart`、`IceAgentCoreCommand` |
 | DEF-003 | 中 | 全新 Alpine minirootfs 缺 `bash`（脚本 shebang）与 `perl`（`pod2man` 生成 man 页），安装必然中断两次 | Alpine / Debian 依赖清单均补入 `bash`、`perl` |
+| DEF-004 | 阻塞 | `IceAgentCore::drainRead()` 的 `while(true)` 非阻塞读循环在 `EAGAIN/EWOULDBLOCK` 时直接 `return`，缓冲区已读到的核心响应从未进入后续 `popLine` 行解析，`coreResponse()` 从不触发；表现为 WM 发出 `app.info`/`providers.list`/`sessions.list`/`models.list` 后核心正确回写，WM 却不拉 `session.snapshot`，会话菜单 `No sessions`、历史不回放、模型数据不落地 | 读取阶段与解析阶段分离：读循环排空缓冲（`EAGAIN`/`EWOULDBLOCK`/`EOF` 仅退出循环、不提前返回），退出后统一 `popLine` 解析全部累积完整行（含 EOF 前残余行），仅在 `eof` 时才上报核心关闭 |
+| DEF-005 | 中 | 旧版本仅在调用 `ui.save` 时才写 `ui.json`，升级用户无 `activeSessionId`；旧核心此时不选任何会话，WM 落到空视图 | 核心 `AgentCore.create()` 找不到已保存的活动会话且 `sessions` 非空时，按 `updatedAt` 取最新一项作为回退会话，并落盘 `activeSessionId` |
 
 复测（VirtualBox + Alpine 3.25 i686 真机，新 tarball）：编译部署通过，Xorg + IceWM + node 核心进程存活无 SIGSEGV；任务栏徽章出现、点击弹出 480×360 聊天窗、输入回车后历史区落条目并清空输入框；核心 `stdio.js` 自动启动。端到端真实对话已验证：LongCat（`openai-compatible`，`https://api.longcat.chat/openai`，模型 `LongCat-2.5`）经 `providers.save`/`providers.test` 配置，`session.send` 事件流 `starting → running → text.delta → message.completed → usage → completed` 完整，返回 `1+1=2`。
 
@@ -283,6 +285,7 @@ VirtualBox + Alpine 3.25 i686 真机测试暴露并修复以下问题：
 - **活动会话跨重启恢复（已修复）**：核心 `AgentCore` 把当前活动会话 id 持久化到 `ui.json`，启动时按 id 从 `sessions/index.json` 找回；创建/打开/切换模型后落盘，仅切换背景时保留该 id。WM 面板启动后由 `app.info` 取 `activeSessionId`，再拉 `session.snapshot` 回放历史。已在本机 x86_64 以临时数据目录跑通真实 stdio 重启握手（创建会话 → 退出 → 重启 → `app.info` 返回同一 `activeSessionId`）。
 - **会话切换菜单（已落地）**：消费 `sessions.list` 填充会话列表；右键任务栏徽章弹出 `YMenu`，选中会话调用 `sessions.open`，响应快照回放历史。
 - **P2 交互闭环（已落地）**：模型切换（`models.list` → `session.model`）、停止运行（`run.stop`）、上下文压缩（`session.compact`，`context.compacted` 事件回放）、审批弹窗（`approval.requested` → `YMsgBox` → `approval.respond`）均已接通 WM 侧。剩余限制：模型菜单无当前模型勾选高亮；停止/压缩菜单项未按运行态动态禁用；新建会话原生表单未做。真实审批流、模型切换与压缩效果需在配好凭证的目标机验收。
+- **响应读取循环与会话回退（DEF-004 / DEF-005，已修复）**：v3.0 复测暴露的响应解析阻塞缺陷已在 WM 侧把读取阶段与行解析阶段分离；核心侧补齐无 `activeSessionId`（或已失效）时回退到最新会话的迁移路径。WM Release 编译干净，核心 `tsc` 构建通过；响应回放、会话菜单与历史落盘需在配好凭证的目标机复验。
 
 ## 11. 参考链接
 
