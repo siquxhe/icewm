@@ -189,6 +189,11 @@ void IceAgentCore::notifyRead()
 void IceAgentCore::drainRead()
 {
     char buf[4096];
+    bool eof = false;
+
+    // Drain all currently available bytes into the line buffer. The fd is
+    // non-blocking: EAGAIN/EWOULDBLOCK only means nothing more is available
+    // right now, so we leave the read loop rather than return early.
     while (true) {
         int rc = ::read(fReadFd, buf, sizeof(buf));
         if (rc > 0) {
@@ -196,20 +201,20 @@ void IceAgentCore::drainRead()
             continue;
         }
         if (rc == 0) {
-            // EOF on core stdout: the child has exited.
-            if (fListener)
-                fListener->coreError("IceAgent core closed stdout");
-            return;
+            eof = true;
+            break;
         }
-        if (errno == EAGAIN || errno == EWOULDBLOCK)
-            return;
         if (errno == EINTR)
             continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+            break;
         if (fListener)
             fListener->coreError("IceAgent core read error");
-        return;
+        break;
     }
 
+    // Parse whatever complete lines have accumulated, including any trailing
+    // lines delivered before EOF.
     std::string line;
     while (fLines.popLine(line)) {
         IceAgentFrame frame;
@@ -236,6 +241,9 @@ void IceAgentCore::drainRead()
                 break;
         }
     }
+
+    if (eof && fListener)
+        fListener->coreError("IceAgent core closed stdout");
 }
 
 void IceAgentCore::writeAll(const char* buf, int len)
