@@ -2,24 +2,71 @@
 #define ICEAGENT_VIEW_H
 
 #include "ywindow.h"
-#include "yicon.h"
-#include "ylistbox.h"
-#include "yinputline.h"
+#include "yscrollbar.h"
+#include "yscrollview.h"
+#include "ypaint.h"
 #include "mstring.h"
+#include "yinputline.h"
 #include "iceagent_json.h"
+
+#include <vector>
+#include <string>
 
 class YLabel;
 class YScrollView;
 class IceAgentCore;
 
-// One conversation row in the history list.
-class IceAgentEntry : public YListItem {
+// One wrapped conversation row in the history list. Long text is broken at
+// the panel width, so entries never push a horizontal scrollbar.
+struct IceAgentHistoryRow {
+    std::string text;      // original text, including the "You: "/"Assistant: " prefix
+    std::vector<std::string> lines; // wrapped lines (split at panel width)
+    int lineCount;
+};
+
+// IceAgentHistory: a lightweight self-drawn vertical message list. It is both
+// a YScrollable and the scrollbar listener, mirroring the offset/paint model
+// used by YListBox, but with per-row wrapped heights instead of a fixed line
+// height. Only vertical scrolling is supported; the content width follows the
+// viewport so long messages wrap instead of scrolling sideways.
+class IceAgentHistory :
+    public YWindow,
+    public YScrollable,
+    public YScrollBarListener
+{
 public:
-    IceAgentEntry(const mstring& text) : fText(text) { }
-    virtual mstring getText() { return fText; }
-    void setText(const mstring& text) { fText = text; }
+    IceAgentHistory(YScrollView* view, YWindow* parent);
+
+    int addRow(const std::string& text);
+    void updateRow(int index, const std::string& text);
+    void removeRow(int index);
+    void clearRows();
+    int rowCount() const { return int(fRows.size()); }
+    const std::string& rowText(int index) const { return fRows.at(index).text; }
+
+    // YScrollable
+    virtual unsigned contentWidth() override;
+    virtual unsigned contentHeight() override;
+
+    // YScrollBarListener
+    virtual void scroll(YScrollBar* scroll, int delta) override;
+    virtual void move(YScrollBar* scroll, int pos) override;
+
+    virtual void configure(const YRect2& r) override;
+    virtual void paint(Graphics& g, const YRect& r) override;
+
 private:
-    mstring fText;
+    int rowHeight(const IceAgentHistoryRow& row) const;
+    void wrapRow(IceAgentHistoryRow& row);
+    void relayout();
+    void resetScrollBars();
+
+    YScrollView* fView;
+    YScrollBar* fVBar;
+    YFont fFont;
+    int fOffsetY;
+    GraphicsBuffer fGraphics;
+    std::vector<IceAgentHistoryRow> fRows;
 };
 
 // IceAgentView: native chat panel window. History list on top, an input
@@ -53,16 +100,17 @@ public:
     virtual void configure(const YRect2& r) override;
 
 private:
-    IceAgentEntry* ensureDraft(const mstring& prefix);
+    int ensureDraft(const std::string& prefix);
     void finishDraft();
-    void appendEntry(const mstring& text);
+    void appendEntry(const std::string& text);
 
     IceAgentCore* fCore;
     YLabel* fStatus;
     YScrollView* fScroll;
-    YListBox* fList;
+    IceAgentHistory* fHistory;
     YInputLine* fInput;
-    IceAgentEntry* fDraft;
+    int fDraft;
+    std::string fLastSystem;
 };
 
 #endif
