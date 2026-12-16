@@ -9,31 +9,227 @@
 #include "iceagent_core.h"
 #include "ylabel.h"
 #include "yscrollview.h"
+#include "prefs.h"
 
 #include <string>
+#include <algorithm>
+
+namespace {
+
+static const int PADX = 6;
+static const int PADY = 4;
+
+static YColorName listBoxBg(&clrListBox);
+static YColorName listBoxFg(&clrListBoxText);
+
+// Return the length in bytes of the UTF-8 character starting at s.
+static int utf8CharLen(const char* s, int avail) {
+    unsigned char c = static_cast<unsigned char>(s[0]);
+    if (c < 0x80) return 1;
+    if ((c & 0xE0) == 0xC0) return 2;
+    if ((c & 0xF0) == 0xE0) return 3;
+    if ((c & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+
+} // namespace
+
+// ===========================================================================
+// IceAgentHistory
+// ===========================================================================
+
+IceAgentHistory::IceAgentHistory(YScrollView* view, YWindow* parent):
+    YWindow(parent),
+    fView(view),
+    fVBar(nullptr),
+    fOffsetY(0),
+    fGraphics(this)
+{
+    if (!fFont)
+        fFont = listBoxFontName;
+    addStyle(wsNoExpose);
+    if (fView)
+        fVBar = fView->getVerticalScrollBar();
+    if (fVBar)
+        fVBar->setScrollBarListener(this);
+    setTitle("IceAgentHistory");
+}
+
+int IceAgentHistory::rowHeight(const IceAgentHistoryRow& row) const {
+    return row.lineCount * (fFont ? fFont->height() : 8) + 2 * PADY;
+}
+
+void IceAgentHistory::wrapRow(IceAgentHistoryRow& row) {
+    row.lines.clear();
+    int maxW = std::max(40, int(width()) - 2 * PADX);
+    const std::string& s = row.text;
+    size_t n = s.size();
+    size_t start = 0;
+    size_t i = 0;
+
+    while (i < n) {
+        int clen = utf8CharLen(s.c_str() + i, int(n - i));
+        if (i + clen > n)
+            clen = int(n - i);
+
+        if (s[i] == '\n') {
+            row.lines.push_back(s.substr(start, i - start));
+            start = i + 1;
+            i += clen;
+            continue;
+        }
+
+        size_t candEnd = i + clen;
+        int w = fFont->textWidth(s.c_str() + start, int(candEnd - start));
+        if (candEnd - start > 0 && w > maxW) {
+            // Wrap before this character. The current character starts the
+            // next line; leading spaces are kept by the next evaluation.
+            row.lines.push_back(s.substr(start, i - start));
+            start = i;
+            continue;
+        }
+        i += clen;
+    }
+    row.lines.push_back(s.substr(start, n - start));
+    row.lineCount = int(row.lines.size());
+}
+
+void IceAgentHistory::relayout() {
+    for (size_t i = 0; i < fRows.size(); ++i)
+        wrapRow(fRows[i]);
+    fOffsetY = std::max(0, int(contentHeight()) - int(height()));
+}
+
+void IceAgentHistory::resetScrollBars() {
+    if (fVBar) {
+        fVBar->setValues(fOffsetY, height(), 0, contentHeight());
+        fVBar->setBlockIncrement(height());
+        fVBar->setUnitIncrement(fFont ? fFont->height() : 8);
+    }
+}
+
+int IceAgentHistory::addRow(const std::string& text) {
+    IceAgentHistoryRow row;
+    row.text = text;
+    row.lineCount = 0;
+    wrapRow(row);
+    fRows.push_back(row);
+    fOffsetY = std::max(0, int(contentHeight()) - int(height()));
+    resetScrollBars();
+    fGraphics.paint();
+    return int(fRows.size()) - 1;
+}
+
+void IceAgentHistory::updateRow(int index, const std::string& text) {
+    if (index < 0 || index >= int(fRows.size()))
+        return;
+    fRows[index].text = text;
+    wrapRow(fRows[index]);
+    fOffsetY = std::max(0, int(contentHeight()) - int(height()));
+    resetScrollBars();
+    fGraphics.paint();
+}
+
+void IceAgentHistory::removeRow(int index) {
+    if (index < 0 || index >= int(fRows.size()))
+        return;
+    fRows.erase(fRows.begin() + index);
+    fOffsetY = std::max(0, int(contentHeight()) - int(height()));
+    resetScrollBars();
+    fGraphics.paint();
+}
+
+void IceAgentHistory::clearRows() {
+    fRows.clear();
+    fOffsetY = 0;
+    resetScrollBars();
+    fGraphics.paint();
+}
+
+unsigned IceAgentHistory::contentWidth() {
+    return width();
+}
+
+unsigned IceAgentHistory::contentHeight() {
+    unsigned h = 0;
+    for (size_t i = 0; i < fRows.size(); ++i)
+        h += rowHeight(fRows[i]);
+    return h;
+}
+
+void IceAgentHistory::scroll(YScrollBar* scroll, int delta) {
+    if (scroll == fVBar) {
+        fOffsetY += delta;
+        fGraphics.paint();
+    }
+}
+
+void IceAgentHistory::move(YScrollBar* scroll, int pos) {
+    if (scroll == fVBar) {
+        fOffsetY = pos;
+        fGraphics.paint();
+    }
+}
+
+void IceAgentHistory::configure(const YRect2& rr) {
+    YWindow::configure(rr);
+    if (!rr.resized())
+        return;
+    relayout();
+    resetScrollBars();
+    fGraphics.paint();
+}
+
+void IceAgentHistory::paint(Graphics& g, const YRect& r) {
+    g.setFont(fFont);
+    int y = 0;
+    for (size_t i = 0; i < fRows.size(); ++i) {
+        IceAgentHistoryRow& row = fRows[i];
+        int h = rowHeight(row);
+        int top = y - fOffsetY;
+        if (top + h >= int(r.y()) && top <= int(r.y() + r.height())) {
+            g.setColor(listBoxBg);
+            g.fillRect(0, top, width(), h);
+            g.setColor(listBoxFg);
+            for (size_t k = 0; k < row.lines.size(); ++k) {
+                int ty = top + PADY + int(k) * fFont->height();
+                g.drawChars(row.lines[k].c_str(), 0,
+                            int(row.lines[k].size()), PADX, ty);
+            }
+        }
+        y += h;
+    }
+    int restTop = y - fOffsetY;
+    g.setColor(listBoxBg);
+    g.fillRect(0, restTop, width(), std::max(0, int(height()) - restTop));
+}
+
+// ===========================================================================
+// IceAgentView
+// ===========================================================================
 
 IceAgentView::IceAgentView(YWindow* parent):
     YWindow(parent),
     fCore(nullptr),
     fStatus(nullptr),
     fScroll(nullptr),
-    fList(nullptr),
+    fHistory(nullptr),
     fInput(nullptr),
-    fDraft(nullptr)
+    fDraft(-1)
 {
     setTitle("IceAgent");
 
     fStatus = new YLabel("IceAgent: connecting...", this);
 
     fScroll = new YScrollView(this);
-    fList = new YListBox(fScroll, fScroll);
-    fScroll->setView(fList);
+    fHistory = new IceAgentHistory(fScroll, fScroll);
+    fScroll->setView(fHistory);
 
     fInput = new YInputLine(this, this);
 
     fStatus->show();
     fScroll->show();
-    fList->show();
+    fHistory->show();
     fInput->show();
 
     // Set the size after child widgets exist: setSize() triggers configure(),
@@ -62,21 +258,25 @@ void IceAgentView::configure(const YRect2& r)
     fScroll->setGeometry(YRect(0, 22, w, h - 22 - 24));
 }
 
-void IceAgentView::appendEntry(const mstring& text)
+void IceAgentView::appendEntry(const std::string& text)
 {
-    IceAgentEntry* entry = new IceAgentEntry(text);
-    fList->addItem(entry);
+    fHistory->addRow(text);
 }
 
 void IceAgentView::appendEntry(const std::string& role, const std::string& text)
 {
     const char* prefix = (role == "user") ? "You: " : "Assistant: ";
-    appendEntry(mstring(prefix) + mstring(text.c_str()));
+    appendEntry(std::string(prefix) + text);
 }
 
 void IceAgentView::appendSystem(const std::string& text)
 {
-    appendEntry(mstring("System: ") + mstring(text.c_str()));
+    // Collapse consecutive identical system notices (for example a compaction
+    // failure reported both as a context.compacted event and an error event).
+    if (!fLastSystem.empty() && fLastSystem == text)
+        return;
+    fLastSystem = text;
+    appendEntry(std::string("System: ") + text);
 }
 
 void IceAgentView::setStatus(const std::string& text)
@@ -85,18 +285,19 @@ void IceAgentView::setStatus(const std::string& text)
         fStatus->setText(text.c_str());
 }
 
-IceAgentEntry* IceAgentView::ensureDraft(const mstring& prefix)
+int IceAgentView::ensureDraft(const std::string& prefix)
 {
-    if (fDraft == nullptr) {
-        fDraft = new IceAgentEntry(prefix);
-        fList->addItem(fDraft);
-    }
+    if (fDraft < 0)
+        fDraft = fHistory->addRow(prefix);
     return fDraft;
 }
 
 void IceAgentView::finishDraft()
 {
-    fDraft = nullptr;
+    if (fDraft >= 0) {
+        fHistory->removeRow(fDraft);
+        fDraft = -1;
+    }
 }
 
 void IceAgentView::renderEvent(const IceAgentFrame& frame)
@@ -111,15 +312,18 @@ void IceAgentView::renderEvent(const IceAgentFrame& frame)
         setStatus("State: " + data.getString("state"));
     } else if (type == "text.delta") {
         std::string delta = data.getString("text");
-        IceAgentEntry* draft = ensureDraft(mstring("Assistant: "));
-        mstring current = draft->getText();
-        draft->setText(current + mstring(delta.c_str()));
+        int draft = ensureDraft("Assistant: ");
+        std::string current = fHistory->rowText(draft);
+        fHistory->updateRow(draft, current + delta);
     } else if (type == "message.completed") {
         IceAgentJson msg = data.object("message");
         std::string role = msg.getString("role");
         std::string text = msg.getString("text");
+        // Remove the streaming draft row first, then commit the final message.
         finishDraft();
-        if (!text.empty())
+        // The user's own message was already echoed locally on inputReturn();
+        // skip the completion event for it to avoid a duplicated row.
+        if (role != "user" && !text.empty())
             appendEntry(role, text);
     } else if (type == "tool.started") {
         setStatus("Tool: " + data.getString("name"));
@@ -163,13 +367,11 @@ void IceAgentView::inputLostFocus(YInputLine* /*input*/)
 
 void IceAgentView::clearHistory()
 {
-    if (!fList)
+    if (!fHistory)
         return;
-    while (fList->getItemCount() > 0) {
-        YListItem* item = fList->getItem(0);
-        fList->removeItem(item);
-    }
-    fDraft = nullptr;
+    fHistory->clearRows();
+    fDraft = -1;
+    fLastSystem.clear();
 }
 
 void IceAgentView::renderSnapshot(const IceAgentJson& result)
