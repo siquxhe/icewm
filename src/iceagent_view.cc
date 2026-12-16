@@ -106,6 +106,17 @@ void IceAgentHistory::resetScrollBars() {
         fVBar->setBlockIncrement(height());
         fVBar->setUnitIncrement(fFont ? fFont->height() : 8);
     }
+    // Re-evaluate scrollbar visibility and geometry against the new content height.
+    if (fView)
+        fView->layout();
+}
+
+void IceAgentHistory::clampOffset() {
+    int maxOff = std::max(0, int(contentHeight()) - int(height()));
+    if (fOffsetY < 0)
+        fOffsetY = 0;
+    if (fOffsetY > maxOff)
+        fOffsetY = maxOff;
 }
 
 int IceAgentHistory::addRow(const std::string& text) {
@@ -160,6 +171,7 @@ unsigned IceAgentHistory::contentHeight() {
 void IceAgentHistory::scroll(YScrollBar* scroll, int delta) {
     if (scroll == fVBar) {
         fOffsetY += delta;
+        clampOffset();
         fGraphics.paint();
     }
 }
@@ -167,8 +179,17 @@ void IceAgentHistory::scroll(YScrollBar* scroll, int delta) {
 void IceAgentHistory::move(YScrollBar* scroll, int pos) {
     if (scroll == fVBar) {
         fOffsetY = pos;
+        clampOffset();
         fGraphics.paint();
     }
+}
+
+void IceAgentHistory::handleButton(const XButtonEvent& button) {
+    // Forward mouse wheel (Button4 up / Button5 down) to the vertical bar so
+    // the history can be scrolled without clicking the bar itself.
+    if (fVBar && fVBar->handleScrollMouse(button))
+        return;
+    YWindow::handleButton(button);
 }
 
 void IceAgentHistory::configure(const YRect2& rr) {
