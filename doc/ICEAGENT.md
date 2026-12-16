@@ -4,7 +4,7 @@
 - 集成分支：`icewm-with-iceagent`
 - 核心仓库（自有 fork）：https://github.com/siquxhe/iceagent-core（来源上游 jiefing/OLD-agent）
 - 路线决策：**原生内置（In-process C++ applet + 原生 X11 窗口）**
-- 状态：P0 骨架、P1 IPC 通路与最小聊天面板已落地；P1 收尾完成——活动会话跨重启恢复已打通（核心持久化 `activeSessionId` 到 `ui.json` 并在启动时找回，WM 启动后按 `app.info` 拉 `session.snapshot` 回放历史）。P2 交互闭环已落地：右键徽章菜单含会话切换、模型切换、停止运行、上下文压缩；工具审批经 `YMsgBox` 弹窗确认后 `approval.respond` 回复。WM 侧 Release 编译干净（Alpine x86_64 musl chroot 增量 + 强制重编均无 error/warning）；核心 stdio 握手在本机通过 `app.info` / `providers.list` / `sessions.list` 联调。当前 VM 无 X 显示、未配置提供商 API Key，端到端真实对话与审批/模型/压缩链路留待目标机验收。v3.0 复测两项缺陷已修：DEF-004（WM 侧响应读取循环与行解析分离，此前核心响应被整体丢弃）、DEF-005（核心无 `activeSessionId` 或其失效时回退到最新会话）。剩余待做：新建会话 UI（`sessions.create` 需选 project/providerId/modelId）、P3 提供商/技能/MCP 配置面板。
+- 状态：P0 骨架、P1 IPC 通路与最小聊天面板已落地；P1 收尾完成——活动会话跨重启恢复已打通（核心持久化 `activeSessionId` 到 `ui.json` 并在启动时找回，WM 启动后按 `app.info` 拉 `session.snapshot` 回放历史）。P2 交互闭环已落地：右键徽章菜单含会话切换、模型切换、停止运行、上下文压缩；工具审批经 `YMsgBox` 弹窗确认后 `approval.respond` 回复。WM 侧 Release 编译干净（Alpine x86_64 musl chroot 增量 + 强制重编均无 error/warning）；核心 stdio 握手在本机通过 `app.info` / `providers.list` / `sessions.list` 联调。当前 VM 无 X 显示、未配置提供商 API Key，端到端真实对话与审批/模型/压缩链路留待目标机验收。v3.0 复测两项缺陷已修：DEF-004（WM 侧响应读取循环与行解析分离，此前核心响应被整体丢弃）、DEF-005（核心无 `activeSessionId` 或其失效时回退到最新会话）。v4.0 复测修复消息重复渲染（DEF-006：用户消息本地回显与 core 完成事件去重，助手草稿定稿先移除草稿再落正式条目），并落地历史长文本按面板宽度自动换行、去除水平滚动（FEAT-001）。剩余待做：新建会话 UI（`sessions.create` 需选 project/providerId/modelId）、P3 提供商/技能/MCP 配置面板。
 
 ## 1. 目标与边界
 
@@ -19,7 +19,7 @@
 | 界面形态 | IceWM 原生 C++ 控件 | 复用 IceWM 自带 Y* 工具包，不引入 Qt/GTK/EGUI |
 | 窗口类型 | 原生 X11 窗口（`YWindow` / `YPopupWindow`） | 无 GPU 后端，不做 XEMBED 嵌入 GL 表面 |
 | Agent 核心 | Node.js / TypeScript 子进程 | 复用 OLD-agent 的 Pi Coding Agent SDK + MCP SDK 与既有协议 |
-| 前端技术栈 | 不进入 WM 构建 | 现有 Rust/egui 前端在本路线弃用；WM 构建不混 Rust 工具链 |
+| 前端技术栈 | 不进入 WM 构建 | 现有 Rust/egui 前端在本路线中弃用；WM 构建不混 Rust 工具链 |
 
 ### 1.3 非目标
 
@@ -277,6 +277,8 @@ VirtualBox + Alpine 3.25 i686 真机测试暴露并修复以下问题：
 | DEF-003 | 中 | 全新 Alpine minirootfs 缺 `bash`（脚本 shebang）与 `perl`（`pod2man` 生成 man 页），安装必然中断两次 | Alpine / Debian 依赖清单均补入 `bash`、`perl` |
 | DEF-004 | 阻塞 | `IceAgentCore::drainRead()` 的 `while(true)` 非阻塞读循环在 `EAGAIN/EWOULDBLOCK` 时直接 `return`，缓冲区已读到的核心响应从未进入后续 `popLine` 行解析，`coreResponse()` 从不触发；表现为 WM 发出 `app.info`/`providers.list`/`sessions.list`/`models.list` 后核心正确回写，WM 却不拉 `session.snapshot`，会话菜单 `No sessions`、历史不回放、模型数据不落地 | 读取阶段与解析阶段分离：读循环排空缓冲（`EAGAIN`/`EWOULDBLOCK`/`EOF` 仅退出循环、不提前返回），退出后统一 `popLine` 解析全部累积完整行（含 EOF 前残余行），仅在 `eof` 时才上报核心关闭 |
 | DEF-005 | 中 | 旧版本仅在调用 `ui.save` 时才写 `ui.json`，升级用户无 `activeSessionId`；旧核心此时不选任何会话，WM 落到空视图 | 核心 `AgentCore.create()` 找不到已保存的活动会话且 `sessions` 非空时，按 `updatedAt` 取最新一项作为回退会话，并落盘 `activeSessionId` |
+| DEF-006 | 中 | `IceAgentView` 历史消息各渲染两次：用户消息由 `inputReturn()` 本地回显一次，core 随后 `message.completed(role=user)` 又追加一次；助手流式草稿条目在定稿时仅 `finishDraft()` 置空指针、未从列表移除，随后再追加正式条目。测试报告把该缺陷编号为 DEF-005，与本表既有"会话回退 DEF-005"重号，此处记为 DEF-006 | 用户消息保留本地回显，`message.completed` 中 `role=="user"` 跳过追加；助手定稿先从历史列表移除草稿条目，再落正式条目；相邻相同 System 提示去重（覆盖压缩失败时 `Compaction failed:` 与 `Error:` 双提示） |
+| FEAT-001 | 特性 | 历史长文本此前在固定单行高的 `YListBox` 内按文本宽度撑出水平滚动，需左右拖动查看；要求长消息在面板宽度内自动折行、不出现水平滚动/左右移动文本框 | 历史列表替换为自绘多行控件 `IceAgentHistory`：按当前面板宽度做 UTF-8 感知的贪心折行，条目高度随行数自适应；内容宽度跟随视口，长消息在面板内折行显示，不产生水平滚动条 |
 
 复测（VirtualBox + Alpine 3.25 i686 真机，新 tarball）：编译部署通过，Xorg + IceWM + node 核心进程存活无 SIGSEGV；任务栏徽章出现、点击弹出 480×360 聊天窗、输入回车后历史区落条目并清空输入框；核心 `stdio.js` 自动启动。端到端真实对话已验证：LongCat（`openai-compatible`，`https://api.longcat.chat/openai`，模型 `LongCat-2.5`）经 `providers.save`/`providers.test` 配置，`session.send` 事件流 `starting → running → text.delta → message.completed → usage → completed` 完整，返回 `1+1=2`。
 
@@ -286,6 +288,7 @@ VirtualBox + Alpine 3.25 i686 真机测试暴露并修复以下问题：
 - **会话切换菜单（已落地）**：消费 `sessions.list` 填充会话列表；右键任务栏徽章弹出 `YMenu`，选中会话调用 `sessions.open`，响应快照回放历史。
 - **P2 交互闭环（已落地）**：模型切换（`models.list` → `session.model`）、停止运行（`run.stop`）、上下文压缩（`session.compact`，`context.compacted` 事件回放）、审批弹窗（`approval.requested` → `YMsgBox` → `approval.respond`）均已接通 WM 侧。剩余限制：模型菜单无当前模型勾选高亮；停止/压缩菜单项未按运行态动态禁用；新建会话原生表单未做。真实审批流、模型切换与压缩效果需在配好凭证的目标机验收。
 - **响应读取循环与会话回退（DEF-004 / DEF-005，已修复）**：v3.0 复测暴露的响应解析阻塞缺陷已在 WM 侧把读取阶段与行解析阶段分离；核心侧补齐无 `activeSessionId`（或已失效）时回退到最新会话的迁移路径。WM Release 编译干净，核心 `tsc` 构建通过；响应回放、会话菜单与历史落盘需在配好凭证的目标机复验。
+- **历史消息自动换行（FEAT-001，本轮新增）**：历史列表由固定单行高的 `YListBox` 替换为自绘多行控件 `IceAgentHistory`，按当前面板宽度逐字符（UTF-8 感知）贪心折行，条目高度随行数自适应；内容宽度跟随视口，长消息在面板内折行显示，不产生水平滚动条。换行折行与长文本显示效果需在配好凭证的目标机端到端复验。
 
 ## 11. 参考链接
 
