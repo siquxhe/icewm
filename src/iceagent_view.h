@@ -54,12 +54,14 @@ public:
 
     virtual void configure(const YRect2& r) override;
     virtual void paint(Graphics& g, const YRect& r) override;
+    virtual void handleButton(const XButtonEvent& button) override;
 
 private:
     int rowHeight(const IceAgentHistoryRow& row) const;
     void wrapRow(IceAgentHistoryRow& row);
     void relayout();
     void resetScrollBars();
+    void clampOffset();
 
     YScrollView* fView;
     YScrollBar* fVBar;
